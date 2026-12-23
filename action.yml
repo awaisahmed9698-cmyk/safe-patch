@@ -1,0 +1,48 @@
+name: "SAFE-PATCH"
+description: "Run SAFE-PATCH security scanning and remediation in an isolated Docker-backed workflow"
+author: "Safe Patch contributors"
+
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  api-key:
+    description: "Optional provider API key exposed to SAFE-PATCH as SAFE_PATCH_API_KEY"
+    required: false
+    default: ""
+  mode:
+    description: "SAFE-PATCH command to run (run or scan)"
+    required: false
+    default: "run"
+
+runs:
+  using: "composite"
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: "20"
+    - name: Install and build SAFE-PATCH
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        if [ -f package-lock.json ]; then
+          npm ci
+        else
+          npm install
+        fi
+        npm run build
+    - name: Run SAFE-PATCH
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        SAFE_PATCH_API_KEY: ${{ inputs.api-key }}
+      run: |
+        if [ "${{ inputs.mode }}" = "scan" ]; then
+          node dist/cli.js scan "$GITHUB_WORKSPACE"
+        elif [ "${{ inputs.mode }}" = "run" ]; then
+          node dist/cli.js run
+        else
+          echo "Unsupported SAFE-PATCH mode: ${{ inputs.mode }}" >&2
+          exit 1
+        fi

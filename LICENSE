@@ -1,0 +1,64 @@
+Business Source License 1.1
+
+Parameters
+
+Licensor: Safe Patch contributors
+
+Licensed Work: Safe Patch 0.1.0 and any later version of Safe Patch identified
+in the repository containing this license.
+
+Additional Use Grant:
+
+Use, reproduction, and preparation of derivative works of the Licensed Work
+for evaluation, testing, development, or internal non-production purposes
+are permitted for a three-month (90 calendar day) trial period for each
+deployment or evaluation. Use of the Licensed Work for production,
+commercial, or revenue-generating purposes, or use after the 90-day trial
+period for a deployment or evaluation, requires a separate commercial license
+from the Licensor. A commercial license is required even where use would
+otherwise fall within an exception in this license.
+
+Change Date: December 22, 2029
+
+Change License: Apache License, Version 2.0
+
+-----------------------------------------------------------------------------
+
+Business Source License 1.1
+
+Terms
+
+The Licensor hereby grants you the right to copy, modify, create derivative
+works, redistribute, and make non-production use of the Licensed Work. The
+Licensor may make an Additional Use Grant, above, permitting limited
+production use. The Licensor hereby reserves all rights not expressly granted
+to you.
+
+This License does not grant you any right in any trademark or logo of
+Licensor or its affiliates (provided that you may use a trademark or logo of
+Licensor as expressly required by this License).
+
+TO THE EXTENT POSSIBLE, THE LICENSED WORK IS PROVIDED "AS IS". THE LICENSOR
+DISCLAIMS ALL WARRANTIES, EXPRESS OR IMPLIED, INCLUDING WITHOUT LIMITATION
+THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE,
+NONINFRINGEMENT, OR THAT THE LICENSED WORK IS ERROR-FREE.
+
+The Licensor shall not be liable to you for damages, including direct,
+special, incidental, or consequential damages, arising out of or in connection
+with this License or the Licensed Work.
+
+Effective on the Change Date, or the fourth anniversary of the first publicly
+available distribution of a specific version of the Licensed Work under this
+License, whichever comes first, the Licensor hereby grants you rights under
+the terms of the Change License for that specific version.
+
+If your use of the Licensed Work does not comply with this License, you must
+cease using the Licensed Work immediately and remove all copies. If the
+Licensor reasonably believes you are using the Licensed Work in violation of
+this License, the Licensor may terminate this License upon notice. Termination
+does not affect rights of third parties.
+
+This License is subject to the MariaDB BSL 1.1 terms and the parameters above.
+For avoidance of doubt, the Additional Use Grant controls permitted use only
+as expressly stated; no production or commercial use is authorized beyond
+that grant.

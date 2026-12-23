@@ -1,0 +1,329 @@
+import type {
+  AiProvider,
+  CodeSlice,
+  GeneratedPatch,
+  PatchContext,
+  PluginResult,
+  RedactionMap,
+  SafePatchPlugin,
+  VulnerabilityFinding,
+} from "../../core/types.js";
+
+type JsonRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isProvider(value: string): value is AiProvider {
+  return value === "gemini" || value === "anthropic" || value === "openai" || value === "ollama";
+}
+
+function parseSlices(value: unknown): CodeSlice[] {
+  if (!Array.isArray(value)) return [];
+  const slices: CodeSlice[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    if (
+      typeof item["filePath"] !== "string" ||
+      typeof item["language"] !== "string" ||
+      typeof item["vulnerableStartLine"] !== "number" ||
+      typeof item["vulnerableEndLine"] !== "number" ||
+      typeof item["blockStartLine"] !== "number" ||
+      typeof item["blockEndLine"] !== "number" ||
+      typeof item["sliceStartLine"] !== "number" ||
+      typeof item["sliceEndLine"] !== "number" ||
+      typeof item["text"] !== "string"
+    ) continue;
+    slices.push(item as unknown as CodeSlice);
+  }
+  return slices;
+}
+
+function parseFindings(value: unknown): VulnerabilityFinding[] {
+  if (!Array.isArray(value)) return [];
+  const findings: VulnerabilityFinding[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    if (
+      typeof item["ruleId"] === "string" &&
+      typeof item["severity"] === "string" &&
+      typeof item["filePath"] === "string" &&
+      typeof item["startLine"] === "number" &&
+      typeof item["endLine"] === "number" &&
+      typeof item["message"] === "string" &&
+      typeof item["scannerSource"] === "string"
+    ) {
+      findings.push(item as unknown as VulnerabilityFinding);
+    }
+  }
+  return findings;
+}
+
+function parseRedactionMap(value: unknown): RedactionMap | undefined {
+  if (!isRecord(value) || !Array.isArray(value["entries"]) || typeof value["text"] !== "string") return undefined;
+  const entries: RedactionMap["entries"] = value["entries"].flatMap((entry) => {
+    if (!isRecord(entry) || typeof entry["placeholder"] !== "string" || typeof entry["original"] !== "string" || typeof entry["kind"] !== "string") return [];
+    return [{ placeholder: entry["placeholder"], original: entry["original"], kind: entry["kind"] }];
+  });
+  return { entries, text: value["text"] };
+}
+
+function fullFileBuffer(context: PatchContext, filePath: string): string | undefined {
+  const buffers = context.data["codeBuffers"];
+  if (!Array.isArray(buffers)) return undefined;
+  for (const buffer of buffers) {
+    if (isRecord(buffer) && buffer["filePath"] === filePath && typeof buffer["text"] === "string") {
+      return buffer["text"];
+    }
+  }
+  return undefined;
+}
+
+export function routeModel(provider: AiProvider, severity: VulnerabilityFinding["severity"]): string {
+  const deep = severity === "high" || severity === "critical";
+  if (provider === "gemini") return deep ? "gemini-2.5-pro" : "gemini-2.5-flash";
+  if (provider === "anthropic") return deep ? "claude-sonnet-4-20250514" : "claude-3-5-haiku-latest";
+  if (provider === "openai") return deep ? "gpt-5" : "gpt-5-mini";
+  return deep ? "qwen3-coder:30b" : "qwen3-coder:7b";
+}
+
+export function balancedSyntax(text: string): boolean {
+  const pairs: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
+  const stack: string[] = [];
+  let quote = "";
+  let escaped = false;
+  let lineComment = false;
+  let blockComment = false;
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index] ?? "";
+    const next = text[index + 1] ?? "";
+    if (lineComment) {
+      if (character === "\n") lineComment = false;
+      continue;
+    }
+    if (blockComment) {
+      if (character === "*" && next === "/") {
+        blockComment = false;
+        index += 1;
+      }
+      continue;
+    }
+    if (quote !== "") {
+      if (escaped) {
+        escaped = false;
+      } else if (character === "\\") {
+        escaped = true;
+      } else if (character === quote) {
+        quote = "";
+      }
+      continue;
+    }
+    if (character === "/" && next === "/") {
+      lineComment = true;
+      index += 1;
+      continue;
+    }
+    if (character === "/" && next === "*") {
+      blockComment = true;
+      index += 1;
+      continue;
+    }
+    if (character === "'" || character === "\"" || character === "`") {
+      quote = character;
+      continue;
+    }
+    if (character === "(" || character === "[" || character === "{") stack.push(character);
+    if (character === ")" || character === "]" || character === "}") {
+      if (stack.pop() !== pairs[character]) return false;
+    }
+  }
+  return stack.length === 0 && quote === "" && !blockComment;
+}
+
+export function restorePlaceholders(text: string, map: RedactionMap | undefined): string {
+  if (map === undefined) return text;
+  let restored = text;
+  for (const entry of map.entries) {
+    restored = restored.split(entry.placeholder).join(entry.original);
+  }
+  return restored;
+}
+
+export function extractPatchResponse(text: string): { patch: string; rationale: string } {
+  const trimmed = text.trim();
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    if (isRecord(parsed)) {
+      const patch = typeof parsed["patch"] === "string"
+        ? parsed["patch"]
+        : typeof parsed["replacement"] === "string"
+          ? parsed["replacement"]
+          : "";
+      const rationale = typeof parsed["rationale"] === "string" ? parsed["rationale"] : "";
+      if (patch.length > 0) return { patch, rationale };
+    }
+  } catch {
+    // Provider prose may contain a code block; fall through to extraction.
+  }
+  const fencedMatch = trimmed.match(/```(?:[a-z0-9.+_-]+)?\s*\n([\s\S]*?)\n```/i);
+  if (fencedMatch !== null && fencedMatch[1] !== undefined) return { patch: fencedMatch[1], rationale: "Generated patch" };
+  return { patch: trimmed, rationale: "Generated patch" };
+}
+
+function promptFor(slice: CodeSlice, finding: VulnerabilityFinding): string {
+  return [
+    "Return JSON with fields patch and rationale.",
+    "Fix the OWASP vulnerability in the provided code slice only.",
+    "patch must contain replacement code for the vulnerable block/slice, not the entire file.",
+    `Rule: ${finding.ruleId}`,
+    `Severity: ${finding.severity}`,
+    `Finding: ${finding.message}`,
+    "Code:",
+    slice.text,
+  ].join("\n");
+}
+
+interface ProviderRequest {
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string;
+}
+
+function providerRequest(provider: AiProvider, model: string, prompt: string, context: PatchContext): ProviderRequest | undefined {
+  if (provider === "gemini") {
+    const key = context.env["GEMINI_API_KEY"];
+    if (key === undefined || key.length === 0) return undefined;
+    return {
+      url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
+    };
+  }
+  if (provider === "anthropic") {
+    const key = context.env["ANTHROPIC_API_KEY"];
+    if (key === undefined || key.length === 0) return undefined;
+    return {
+      url: "https://api.anthropic.com/v1/messages",
+      headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model, max_tokens: 4096, messages: [{ role: "user", content: prompt }] }),
+    };
+  }
+  if (provider === "openai") {
+    const key = context.env["OPENAI_API_KEY"];
+    if (key === undefined || key.length === 0) return undefined;
+    return {
+      url: "https://api.openai.com/v1/chat/completions",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }] }),
+    };
+  }
+  const base = context.env["OLLAMA_BASE_URL"] ?? "http://localhost:11434";
+  return {
+    url: `${base.replace(/\/$/, "")}/api/generate`,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: context.env["OLLAMA_MODEL"] ?? model, prompt, stream: false }),
+  };
+}
+
+function responseText(provider: AiProvider, payload: JsonRecord): string | undefined {
+  if (provider === "gemini") {
+    const candidates = payload["candidates"];
+    if (!Array.isArray(candidates)) return undefined;
+    const candidate = candidates[0];
+    if (!isRecord(candidate)) return undefined;
+    const content = candidate["content"];
+    if (!isRecord(content) || !Array.isArray(content["parts"])) return undefined;
+    const part = content["parts"][0];
+    return isRecord(part) && typeof part["text"] === "string" ? part["text"] : undefined;
+  }
+  if (provider === "anthropic") {
+    const content = payload["content"];
+    if (!Array.isArray(content)) return undefined;
+    const block = content[0];
+    return isRecord(block) && typeof block["text"] === "string" ? block["text"] : undefined;
+  }
+  if (provider === "openai") {
+    const choices = payload["choices"];
+    if (!Array.isArray(choices)) return undefined;
+    const choice = choices[0];
+    if (!isRecord(choice)) return undefined;
+    const message = choice["message"];
+    return isRecord(message) && typeof message["text"] === "string"
+      ? message["text"]
+      : isRecord(message) && typeof message["content"] === "string"
+        ? message["content"]
+        : undefined;
+  }
+  return typeof payload["response"] === "string" ? payload["response"] : undefined;
+}
+
+async function callProvider(
+  provider: AiProvider,
+  model: string,
+  prompt: string,
+  context: PatchContext,
+  fetchImpl: typeof fetch,
+): Promise<string | undefined> {
+  const request = providerRequest(provider, model, prompt, context);
+  if (request === undefined) return undefined;
+  const response = await fetchImpl(request.url, {
+    method: "POST",
+    headers: request.headers,
+    body: request.body,
+  });
+  if (!response.ok) return undefined;
+  const payload = await response.json() as unknown;
+  return isRecord(payload) ? responseText(provider, payload) : undefined;
+}
+
+export const owaspFixerPlugin: SafePatchPlugin = {
+  id: "06-owasp-fixer",
+  name: "06-owasp-fixer",
+  async run(context: PatchContext): Promise<PluginResult> {
+    const providerValue = context.env["SAFE_PATCH_AI_PROVIDER"] ?? context.env["AI_PROVIDER"];
+    if (typeof providerValue !== "string" || !isProvider(providerValue)) {
+      return { ok: false, error: "SAFE_PATCH_AI_PROVIDER is invalid or missing" };
+    }
+    const slices = parseSlices(context.data["codeSlices"]);
+    const findings = parseFindings(context.data["vulnerabilityFindings"]);
+    if (slices.length === 0 || findings.length === 0) {
+      return { ok: false, error: "codeSlices and vulnerabilityFindings are required" };
+    }
+    const redactionMap = parseRedactionMap(context.data["redactionMap"]);
+    const patches: GeneratedPatch[] = [];
+    for (const slice of slices) {
+      const finding = findings.find((candidate) => candidate.filePath === slice.filePath);
+      if (finding === undefined) continue;
+      const model = routeModel(providerValue, finding.severity);
+      let generated: string | undefined;
+      try {
+        generated = await callProvider(providerValue, model, promptFor(slice, finding), context, fetch);
+      } catch {
+        return { ok: false, error: "AI provider request failed" };
+      }
+      if (generated === undefined) return { ok: false, error: "AI provider response or credentials unavailable" };
+      const extracted = extractPatchResponse(generated);
+      const restored = restorePlaceholders(extracted.patch, redactionMap);
+      const fullFile = fullFileBuffer(context, slice.filePath);
+      if (
+        !balancedSyntax(restored) ||
+        restored === slice.text ||
+        (fullFile !== undefined && restored === fullFile) ||
+        (restored.includes(slice.text) && restored.length > slice.text.length * 1.5)
+      ) {
+        return { ok: false, error: `Syntax or structural guard rejected patch for ${slice.filePath}` };
+      }
+      patches.push({
+        filePath: slice.filePath,
+        originalText: slice.text,
+        replacementText: restored,
+        rationale: restorePlaceholders(extracted.rationale, redactionMap),
+        provider: providerValue,
+        model,
+      });
+    }
+    context.data["generatedPatches"] = patches;
+    return { ok: true, output: `Generated ${patches.length} guarded patch(es)` };
+  },
+};
