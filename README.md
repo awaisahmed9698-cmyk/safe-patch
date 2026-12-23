@@ -7,13 +7,13 @@ Safe Patch is a strict TypeScript, 18-module CLI for isolated security-finding r
 Node.js 20 or newer is required.
 
 ```sh
-npx safe-patch init
+npx github:awaisahmed9698-cmyk/safe-patch init
 ```
 
-Run the packaged pipeline interface:
+Scan a repository:
 
 ```sh
-npx safe-patch run
+npx github:awaisahmed9698-cmyk/safe-patch scan .
 ```
 
 ## BYOK AI setup

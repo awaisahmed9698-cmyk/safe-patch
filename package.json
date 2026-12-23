@@ -10,18 +10,20 @@
   "bin": {
     "safe-patch": "dist/cli.js"
   },
+  "files": [
+    "dist"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "npm run build && node --test dist/**/*.test.js",
     "init:run": "npm run build && node dist/cli.js init"
   },
   "dependencies": {
     "@clack/prompts": "^0.11.0",
-    "picocolors": "^1.1.1"
-  },
-  "devDependencies": {
     "@types/node": "^24.0.0",
+    "picocolors": "^1.1.1",
     "typescript": "^5.9.0"
   }
 }
