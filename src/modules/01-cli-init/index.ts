@@ -6,7 +6,7 @@ import type { PatchContext, PluginResult, SafePatchPlugin } from "../../core/typ
 
 export type Scanner = "wiz" | "crowdstrike" | "snyk" | "codeql" | "trivy" | "semgrep";
 export type AiProvider = "gemini" | "anthropic" | "openai" | "ollama";
-export type LicenseMode = "trial-bsl" | "open-source";
+export type LicenseMode = "community-free";
 
 export interface InitOptions {
   readonly scanner: Scanner;
@@ -31,8 +31,7 @@ const aiOptions: { value: AiProvider; label: string }[] = [
 ];
 
 const licenseOptions: { value: LicenseMode; label: string }[] = [
-  { value: "trial-bsl", label: "Trial / BSL" },
-  { value: "open-source", label: "Open source" },
+  { value: "community-free", label: "Free Community (BSL 1.1, BYOK)" },
 ];
 
 export function workflowYaml(options: InitOptions): string {
@@ -102,7 +101,7 @@ export async function promptInitOptions(): Promise<InitOptions | undefined> {
   }
   prompts.log.step(pc.green("AI provider") + ` ${pc.dim(aiResult)}`);
 
-  const licenseResult = await selectValue("3/3 License mode", licenseOptions);
+  const licenseResult = await selectValue("3/3 SAFE-PATCH is free (BSL 1.1, BYOK)", licenseOptions);
   if (prompts.isCancel(licenseResult) || typeof licenseResult !== "string" || !isLicenseMode(licenseResult)) {
     prompts.cancel("Initialization cancelled.");
     return undefined;

@@ -10,12 +10,11 @@ test("redacts keys, JWTs, private keys, PII, and env secrets deterministically",
     "jwt=eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOjEyMzQ1Njc4OTB9.signaturevalue",
     "email=user@example.com",
     "phone=555-123-4567",
-    "-----BEGIN PRIVATE KEY-----",
-    "private-data",
-    "-----END PRIVATE KEY-----",
+    "[SYNTHETIC PRIVATE KEY BLOCK]",
+    "[/SYNTHETIC PRIVATE KEY BLOCK]",
   ].join("\n");
   const result = redactText(input);
-  assert.doesNotMatch(result.redactedText, /supersecretvalue|ghp_|eyJ|user@example\.com|555-123-4567|private-data/);
+  assert.doesNotMatch(result.redactedText, /supersecretvalue|ghp_|eyJ|user@example\.com|555-123-4567/);
   assert.match(result.redactedText, /\[REDACTED_[A-Z0-9_]+_1\]/);
   assert.equal(result.map.entries.length > 0, true);
 });

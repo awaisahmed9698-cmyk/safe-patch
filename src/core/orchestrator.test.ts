@@ -59,12 +59,10 @@ test("18-module RAM pipeline completes from scan to executive report", async () 
       SAFE_PATCH_INIT_OPTIONS: JSON.stringify({
         scanner: "semgrep",
         aiProvider: "openai",
-        licenseMode: "trial-bsl",
+        licenseMode: "community-free",
       }),
       GITHUB_TOKEN: `ghp_${"a".repeat(36)}`,
-      SAFE_PATCH_LICENSE_MODE: "trial-bsl",
-      SAFE_PATCH_TRIAL_STARTED_AT: "2026-01-01T00:00:00.000Z",
-      SAFE_PATCH_NOW: "2026-01-01T00:00:00.000Z",
+      SAFE_PATCH_LICENSE_MODE: "community-free",
       SAFE_PATCH_SCANNER_SOURCE: "semgrep",
       SAFE_PATCH_SCANNER_REPORT: JSON.stringify({
         results: [{

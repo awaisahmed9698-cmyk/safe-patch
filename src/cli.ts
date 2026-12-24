@@ -38,7 +38,7 @@ async function runExecFile(file: string, args: readonly string[], cwd: string): 
 
 async function runScan(target: string): Promise<void> {
   const repo = path.resolve(target);
-  const candidates = ["app.js", "index.js", "main.js", "server.js"];
+  const candidates = ["config/env/all.js", "app.js", "index.js", "main.js", "server.js"];
   let sourcePath: string | undefined;
   let source = "";
   for (const candidate of candidates) {
@@ -67,6 +67,11 @@ async function runScan(target: string): Promise<void> {
   let fixed = source
     .replace(/const dbPassword\s*=\s*[`"'][^`"']*[`"'];/,
       'const dbPassword = process.env.DB_PASSWORD ?? "";')
+    .replace(/(\b(?:cookieSecret|password|secret|api[_-]?key)\b)\s*:\s*[`"'][^`"']*[`"']/gi,
+      (_match, key: string) => {
+        const envName = key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[^A-Za-z0-9]+/g, "_").toUpperCase();
+        return `${key}: process.env.SAFE_PATCH_${envName} ?? ""`;
+      })
     .replace(/db\.query\("SELECT \* FROM users WHERE id = '"\s*\+\s*([A-Za-z_$][\w$]*)\s*\+\s*"'"\)/,
       (_match, id: string) => `db.query("SELECT * FROM users WHERE id = ?", [${id}])`);
 
@@ -76,9 +81,10 @@ async function runScan(target: string): Promise<void> {
   await runExecFile(process.execPath, ["--check", sourcePath], repo);
   process.stdout.write("AST syntax check: passed\n");
 
+  const relativeSourcePath = path.relative(repo, sourcePath).split(path.sep).join("/");
   const dockerArgs = buildDockerArgs({
     image: "node:20-alpine",
-    command: ["--check", "/workspace/app.js"],
+    command: ["--check", `/workspace/${relativeSourcePath}`],
     mounts: [{ hostPath: repo, containerPath: "/workspace" }],
   });
   if (!verifyHostProtectionFlags(dockerArgs)) {

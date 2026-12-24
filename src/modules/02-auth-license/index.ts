@@ -1,20 +1,16 @@
 import type { PatchContext, PluginResult, SafePatchPlugin } from "../../core/types.js";
 
-export type LicenseMode = "trial-bsl" | "open-source" | "commercial";
+export type LicenseMode = "community-free" | "enterprise-pro";
 export type GitHubCredentialKind = "oauth-token" | "session";
 
 export interface LicenseGateInput {
-  readonly mode: LicenseMode;
-  readonly commercialLicense?: string;
-  readonly trialStartedAt?: string;
-  readonly now?: string;
+  readonly mode?: LicenseMode;
+  readonly licenseKey?: string;
 }
 
 export type LicenseGateResult =
-  | { readonly allowed: true; readonly reason: "commercial-license" | "open-source" | "trial" }
-  | { readonly allowed: false; readonly reason: "trial-expired" | "invalid-commercial-license" };
-
-const TRIAL_MS = 90 * 24 * 60 * 60 * 1000;
+  | { readonly allowed: true; readonly reason: "COMMUNITY_FREE" | "ENTERPRISE_PRO" }
+  | { readonly allowed: false; readonly reason: "invalid-enterprise-license" };
 
 export function isGitHubOAuthToken(value: string): boolean {
   return /^(?:gh(?:p|o|u|s|r)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})$/.test(value);
@@ -42,21 +38,12 @@ export function redactSecrets(message: string, secrets: readonly string[] = []):
 }
 
 export function evaluateLicenseGate(input: LicenseGateInput): LicenseGateResult {
-  if (input.mode === "open-source") {
-    return { allowed: true, reason: "open-source" };
+  if (input.mode === "enterprise-pro" || input.licenseKey !== undefined) {
+    return input.licenseKey !== undefined && isBslCommercialLicense(input.licenseKey)
+      ? { allowed: true, reason: "ENTERPRISE_PRO" }
+      : { allowed: false, reason: "invalid-enterprise-license" };
   }
-  if (input.mode === "commercial") {
-    return input.commercialLicense !== undefined && isBslCommercialLicense(input.commercialLicense)
-      ? { allowed: true, reason: "commercial-license" }
-      : { allowed: false, reason: "invalid-commercial-license" };
-  }
-
-  const now = input.now === undefined ? Date.now() : Date.parse(input.now);
-  const started = input.trialStartedAt === undefined ? now : Date.parse(input.trialStartedAt);
-  if (!Number.isFinite(now) || !Number.isFinite(started) || now - started > TRIAL_MS) {
-    return { allowed: false, reason: "trial-expired" };
-  }
-  return { allowed: true, reason: "trial" };
+  return { allowed: true, reason: "COMMUNITY_FREE" };
 }
 
 export async function validateGitHubCredential(
@@ -89,13 +76,6 @@ export async function validateGitHubCredential(
   }
 }
 
-function toLicenseMode(value: string | undefined): LicenseMode {
-  if (value === "open-source" || value === "commercial") {
-    return value;
-  }
-  return "trial-bsl";
-}
-
 export const authLicensePlugin: SafePatchPlugin = {
   id: "02-auth-license",
   name: "02-auth-license",
@@ -113,18 +93,13 @@ export const authLicensePlugin: SafePatchPlugin = {
       return { ok: false, error: "GitHub OAuth credential or session validation failed" };
     }
 
-    const mode = toLicenseMode(context.env["SAFE_PATCH_LICENSE_MODE"]);
-    const dataTrialStart = context.data["trialStartedAt"];
-    const trialStartedAt =
-      context.env["SAFE_PATCH_TRIAL_STARTED_AT"] ??
-      (typeof dataTrialStart === "string" ? dataTrialStart : undefined);
-    const commercialLicense = context.env["SAFE_PATCH_COMMERCIAL_LICENSE"];
-    const now = context.env["SAFE_PATCH_NOW"];
+    const configuredMode = context.env["SAFE_PATCH_LICENSE_MODE"];
+    const mode: LicenseMode =
+      configuredMode === "enterprise-pro" ? "enterprise-pro" : "community-free";
+    const licenseKey = context.env["SAFE_PATCH_LICENSE_KEY"];
     const gate = evaluateLicenseGate({
       mode,
-      ...(commercialLicense !== undefined ? { commercialLicense } : {}),
-      ...(trialStartedAt !== undefined ? { trialStartedAt } : {}),
-      ...(now !== undefined ? { now } : {}),
+      ...(licenseKey !== undefined ? { licenseKey } : {}),
     });
     if (!gate.allowed) {
       return { ok: false, error: gate.reason };

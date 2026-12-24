@@ -2,6 +2,10 @@
 
 Safe Patch is a strict TypeScript, 18-module CLI for isolated security-finding remediation and human-reviewed pull requests.
 
+## Free & Protected Licensing
+
+SAFE-PATCH is **100% free to use** for personal use, software development and testing, education, and internal enterprise use, including internal production use, with BYOK/BYOC (your own AI keys and cloud accounts). It is licensed under **Business Source License 1.1 (BSL 1.1)**. The license protects the source from being offered as a competing commercial hosted SaaS or commercial/resold SAFE-PATCH product; commercial rights beyond the Additional Use Grant require a separate written license. The Change Date is December 23, 2030, after which each covered version converts to Apache License 2.0 as specified in [`LICENSE`](LICENSE). No three-month trial or default paywall is applied.
+
 ## Install
 
 Node.js 20 or newer is required.
@@ -103,31 +107,60 @@ npm run build
 
 ## Verified Live Demo Output
 
-The following evidence was captured on 2026-12-22 from a fresh git-tracked vulnerable sample repository created outside the workspace. SAFE-PATCH ran against the repository in Docker Desktop on Windows.
+The following live verification was captured on 2026-12-23 from Docker Desktop on Windows using a temporary clone outside the repository:
+
+**Public repository:** https://github.com/OWASP/NodeGoat.git
+
+**Cloned commit:** `c5cb68a7084e4ae7dcc60e6a98768720a81841e8`
+
+Step-by-step flow:
+
+1. Cloned the public vulnerable NodeGoat repository.
+2. Ran Trivy filesystem secret scanning against the clone. Trivy identified `artifacts/cert/server.key:2-14` as `AsymmetricPrivateKey` (private-key), with HIGH severity.
+3. Ran SAFE-PATCH's JavaScript pipeline against NodeGoat's `config/env/all.js`. The SAFE-PATCH secret/redaction stage detected the hardcoded `cookieSecret`, generated a dry-run environment-variable remediation, and performed an AST syntax check.
+4. SAFE-PATCH verified the remediation in Docker with read-only root filesystem, no networking, and ephemeral removal.
+5. SAFE-PATCH's post-fix source check reported no remaining findings.
+6. The temporary clone was removed after evidence capture.
+
+Trivy terminal output (abridged):
 
 ```text
-Initial findings: [{"kind":"sql-injection","detail":"SQL appears to concatenate/ interpolate untrusted input"},{"kind":"hardcoded-secret","detail":"Potential hardcoded credential value"}]
+artifacts/cert/server.key (secrets)
+HIGH: AsymmetricPrivateKey (private-key)
+artifacts/cert/server.key:2-14 (offset: 33 bytes)
+```
 
+SAFE-PATCH terminal output:
+
+```text
+Initial findings: [{"kind":"hardcoded-secret","detail":"Potential hardcoded credential value"}]
 AST syntax check: passed
 Docker sandbox: passed (--network=none --rm)
 Post-fix findings: []
 ```
 
-The sandbox invocation included `--network=none`, `--rm`, read-only root and workspace mounts, resource limits, capability dropping, `no-new-privileges`, and an ephemeral `/tmp` tmpfs.
+Generated `git diff`:
 
 ```diff
-diff --git a/app.js b/app.js
-index 5a1b3df..e8e6484 100644
---- a/app.js
-+++ b/app.js
-@@ -1,7 +1,7 @@
--const dbPassword = "demo-hardcoded-password";
-+const dbPassword = process.env.DB_PASSWORD ?? "";
- 
- function findUser(db, id) {
--  return db.query("SELECT * FROM users WHERE id = '" + id + "'");
-+  return db.query("SELECT * FROM users WHERE id = ?", [id]);
- }
- 
- module.exports = { findUser };
+diff --git a/config/env/all.js b/config/env/all.js
+index fa88db2..958f4be 100755
+--- a/config/env/all.js
++++ b/config/env/all.js
+@@ -5,7 +5,7 @@ let db = process.env.MONGODB_URI || "mongodb://localhost:27017/nodegoat";
+ module.exports = {
+     port,
+     db,
+-    cookieSecret: "session_cookie_secret_key_here",
++    cookieSecret: process.env.SAFE_PATCH_COOKIE_SECRET ?? "",
+     cryptoKey: "a_secure_key_for_crypto_here",
+     cryptoAlgo: "aes256",
+     hostName: "localhost",
 ```
+
+Explicit Docker sandbox verification:
+
+```sh
+docker run --rm --read-only --network=none --volume C:\tmp\safe-patch-live-test\repo:/workspace:ro node:20-alpine --check /workspace/config/env/all.js
+```
+
+The command completed with exit code `0` and no output (successful syntax check), demonstrating `--read-only --network=none --rm` operation.

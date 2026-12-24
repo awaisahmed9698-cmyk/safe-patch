@@ -15,35 +15,23 @@ test("recognizes GitHub OAuth token formats", () => {
   assert.equal(isGitHubOAuthToken("not-a-github-token"), false);
 });
 
-test("allows an in-memory three-month trial only for 90 days", () => {
+test("allows Community Edition without a license key", () => {
   assert.deepEqual(
-    evaluateLicenseGate({
-      mode: "trial-bsl",
-      trialStartedAt: "2026-01-01T00:00:00.000Z",
-      now: "2026-03-31T00:00:00.000Z",
-    }),
-    { allowed: true, reason: "trial" },
-  );
-  assert.deepEqual(
-    evaluateLicenseGate({
-      mode: "trial-bsl",
-      trialStartedAt: "2026-01-01T00:00:00.000Z",
-      now: "2026-04-02T00:00:00.000Z",
-    }),
-    { allowed: false, reason: "trial-expired" },
+    evaluateLicenseGate({}),
+    { allowed: true, reason: "COMMUNITY_FREE" },
   );
 });
 
-test("commercial gate accepts BSL 1.1 formatted licenses only", () => {
+test("optional enterprise gate accepts BSL 1.1 formatted licenses only", () => {
   const license = `SAFE-PATCH-BSL1.1-${"A1".repeat(16)}`;
   assert.equal(isBslCommercialLicense(license), true);
-  assert.deepEqual(evaluateLicenseGate({ mode: "commercial", commercialLicense: license }), {
+  assert.deepEqual(evaluateLicenseGate({ mode: "enterprise-pro", licenseKey: license }), {
     allowed: true,
-    reason: "commercial-license",
+    reason: "ENTERPRISE_PRO",
   });
-  assert.deepEqual(evaluateLicenseGate({ mode: "commercial" }), {
+  assert.deepEqual(evaluateLicenseGate({ mode: "enterprise-pro" }), {
     allowed: false,
-    reason: "invalid-commercial-license",
+    reason: "invalid-enterprise-license",
   });
 });
 
@@ -69,7 +57,7 @@ test("auth plugin runs license gate after credential validation", async () => {
     args: [],
     env: {
       GITHUB_TOKEN: `gho_${"a".repeat(36)}`,
-      SAFE_PATCH_LICENSE_MODE: "open-source",
+      SAFE_PATCH_LICENSE_MODE: "community-free",
     },
     data: {},
   };
