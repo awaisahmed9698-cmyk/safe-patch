@@ -2,6 +2,8 @@
 
 import { execFile } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { runCliInit } from "./modules/01-cli-init/index.js";
 import { allModulesRegisteredInOrder } from "./core/orchestrator.js";
@@ -10,6 +12,24 @@ import { buildDockerArgs, verifyHostProtectionFlags } from "./modules/09-docker-
 interface ScanFinding {
   readonly kind: "sql-injection" | "hardcoded-secret";
   readonly detail: string;
+}
+
+export const usage = `Usage: safe-patch <command>
+
+Commands:
+  init                 Initialize SAFE-PATCH configuration
+  scan <repo>          Scan a repository
+  run                  Run the 18-module registry
+
+Options:
+  -h, --help           Show this help
+  -v, --version        Show the installed version
+`;
+
+function installedVersion(): string {
+  const packageUrl = new URL("../package.json", import.meta.url);
+  const packageJson = JSON.parse(readFileSync(fileURLToPath(packageUrl), "utf8")) as { readonly version: string };
+  return packageJson.version;
 }
 
 function scanSource(source: string): ScanFinding[] {
@@ -104,14 +124,25 @@ async function runScan(target: string): Promise<void> {
   if (remaining.length !== 0) process.exitCode = 1;
 }
 
-const command = process.argv[2];
+const args = process.argv.slice(2);
+const command = args[0];
 
-if (command === "init") {
+if (command === undefined) {
+  process.stderr.write(usage);
+  process.exitCode = 1;
+} else if (command === "--help" || command === "-h" || command === "help") {
+  process.stdout.write(usage);
+  process.exitCode = 0;
+} else if (command === "--version" || command === "-v") {
+  process.stdout.write(`${installedVersion()}\n`);
+  process.exitCode = 0;
+} else if (command === "init") {
   await runCliInit(process.cwd());
 } else if (command === "scan") {
-  const target = process.argv[3];
+  const target = args[1];
   if (target === undefined) {
-    process.stderr.write("Usage: safe-patch scan <repo>\n");
+    process.stderr.write("Usage: safe-patch scan <repo>\n\n");
+    process.stderr.write(usage);
     process.exitCode = 1;
   } else {
     await runScan(target);
@@ -125,6 +156,7 @@ if (command === "init") {
   })}\n`);
   if (!ready) process.exitCode = 1;
 } else {
-  process.stderr.write("Usage: safe-patch init | safe-patch scan <repo> | safe-patch run\n");
+  process.stderr.write(`Unknown command or option: ${command}\n\n`);
+  process.stderr.write(usage);
   process.exitCode = 1;
 }
