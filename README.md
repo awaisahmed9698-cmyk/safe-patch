@@ -1,5 +1,7 @@
 # Safe Patch
 
+[![npm version](https://img.shields.io/npm/v/safe-patch.svg)](https://www.npmjs.com/package/safe-patch)
+
 Safe Patch is a strict TypeScript, 18-module CLI for isolated security-finding remediation and human-reviewed pull requests.
 
 ## Free & Protected Licensing
@@ -11,7 +13,7 @@ SAFE-PATCH is **100% free to use** for personal use, software development and te
 Node.js 20 or newer is required.
 
 ```sh
-npx github:awaisahmed9698-cmyk/safe-patch init
+npx safe-patch init
 ```
 
 Scan a repository:
