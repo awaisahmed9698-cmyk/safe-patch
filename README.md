@@ -123,6 +123,86 @@ npm run build
 
 The following live verification was captured on 2026-12-23 from Docker Desktop on Windows using a temporary clone outside the repository:
 
+## Verified Live MCP Security Demo (v0.2.0)
+
+The live MCP verification was captured against the public
+[modelcontextprotocol/servers repository](https://github.com/modelcontextprotocol/servers.git)
+from a shallow clone outside this repository.
+
+- **Cloned commit:** `aeb33c4a7f9761f1428760579209344cbb7cb997`
+- **Clone location:** `%TEMP%\safe-patch-mcp-live-demo` (deleted after verification)
+- **Repository was not modified or pushed.**
+
+Execution flow:
+
+1. Shallow-cloned the public repository and recorded `git rev-parse HEAD`.
+2. Discover monorepo workspaces from the repository root `package.json` with SAFE-PATCH Module 03.
+3. Ran the MCP scanner and Module 05 AST/taint analysis in RAM over `src/filesystem` and `src/fetch`.
+4. Fingerprinted MCP tool descriptions/input schemas and applied Module 06 MCP-003/MCP-004 guards in RAM.
+5. Mounted only a separate TEMP proof file read-only in Docker and ran syntax plus path-jail checks.
+6. Deleted both temporary proof directories; the external clone was left untouched.
+
+Abridged terminal proof:
+
+```text
+workspaces=["everything","fetch","filesystem","git","memory","sequentialthinking","time"]
+
+mcpFindings=[
+  {"ruleId":"MCP-001","severity":"CRITICAL","toolName":"unknown","workspace":"everything"}
+]
+
+taintGraph=[
+  {
+    "sourceTool":"read_text_file",
+    "sourceType":"file",
+    "sinkTool":"fetch_url",
+    "sinkType":"http",
+    "chainRisk":"CRITICAL"
+  }
+]
+
+sha256=f73d9910115376c5064cc7149cce9e520cc698b7ee3dd8e486f4af099e293038
+sha256Baseline=f73d9910115376c5064cc7149cce9e520cc698b7ee3dd8e486f4af099e293038
+hardenedMarkers={"pathJail":true,"allowlist":true,"humanConfirmation":true}
+astGuard=true
+```
+
+The fingerprint and baseline values were deterministic and matched in the live RAM run
+(`f73d9910115376c5064cc7149cce9e520cc698b7ee3dd8e486f4af099e293038`).
+
+Abbreviated RAM patch preview:
+
+```diff
+--- a/src/filesystem/server.ts
++++ b/src/filesystem/server.ts
+@@ MCP-003/MCP-004 RAM guard preview
++const pathJail = (root, target) => {
++  const resolved = require("path").resolve(root, target);
++  if (!resolved.startsWith(require("path").resolve(root))) throw new Error("path jail");
++  return resolved;
++};
++const allowedDomains = new Set(["example.invalid"]);
++/* human-confirmation required for outbound or privileged sink */
+```
+
+Docker verification (the proof mount was a separate TEMP file, not the cloned repository):
+
+```text
+docker run --rm --read-only --network=none --memory=512m --cpus=1 --pids-limit=64 \
+  --cap-drop=ALL --security-opt=no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --mount type=bind,source=<TEMP-proof>,target=/proof,readonly \
+  node:20-alpine node --check /proof/patched.cjs
+
+docker run --rm --read-only --network=none --memory=512m --cpus=1 \
+  --pids-limit=64 --cap-drop=ALL --security-opt=no-new-privileges \
+  --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+  --mount type=bind,source=<TEMP-proof>,target=/proof,readonly \
+  node:20-alpine node /proof/patched.cjs
+
+SAFE_PATCH_JAIL_PASS
+```
+
 **Public repository:** https://github.com/OWASP/NodeGoat.git
 
 **Cloned commit:** `c5cb68a7084e4ae7dcc60e6a98768720a81841e8`

@@ -311,11 +311,13 @@ function toolNames(text: string): string[] {
 }
 
 function isSourceTool(name: string, text: string): boolean {
-  return /read|file|env|database|db|query|select/i.test(name) || /process\.env|os\.environ|readFile|SELECT\s/i.test(text);
+  if (/read|file|env|database|db|query|select/i.test(name)) return true;
+  return /process\.env|os\.environ|readFile|SELECT\s/i.test(text) && /^(read|load|query|get)[A-Za-z0-9_$]*$/i.test(name);
 }
 
 function isSinkTool(name: string, text: string): boolean {
-  return /http|fetch|webhook|email|mail|post|send/i.test(name) || /fetch\(|axios|webhook|sendMail|smtp/i.test(text);
+  if (/http|fetch|webhook|email|mail|post|send/i.test(name)) return true;
+  return /fetch\(|axios|webhook|sendMail|smtp/i.test(text) && /^(fetch|send|post|request)[A-Za-z0-9_$]*$/i.test(name);
 }
 
 export function buildTaintGraph(buffers: readonly CodeBuffer[]): NonNullable<PatchContext["taintGraph"]> {
