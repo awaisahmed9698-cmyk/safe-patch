@@ -5,6 +5,7 @@ import {
   filterReason,
   findingId,
   groupFindings,
+  processBatches,
   rootCauseGrouperPlugin,
   rootCauseKey,
 } from "./index.js";
@@ -66,4 +67,35 @@ test("plugin stores filtered reasons and grouped roots in PatchContext", async (
   assert.equal(Array.isArray(context.data["rootCauseGroups"]), true);
   assert.equal(Array.isArray(context.data["filteredFindings"]), true);
   assert.equal((context.data["filteredFindings"] as readonly unknown[]).length, 1);
+});
+
+test("processes batches with concurrency capped at four", async () => {
+  let active = 0;
+  let maximum = 0;
+  const results = await processBatches([1, 2, 3, 4, 5, 6, 7, 8], async (batch) => {
+    active += 1;
+    maximum = Math.max(maximum, active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active -= 1;
+    return batch * 2;
+  });
+  assert.deepEqual(results, [2, 4, 6, 8, 10, 12, 14, 16]);
+  assert.equal(maximum <= 4, true);
+});
+
+test("groups MCP findings by workspace tool taint chain and severity", async () => {
+  const context: PatchContext = {
+    cwd: "/tmp", args: [], env: {},
+    mcpFindings: [{
+      ruleId: "MCP-004", severity: "CRITICAL", toolName: "readDb",
+      filePath: "src/a.ts", line: 1, evidence: "source sink", workspace: "app",
+    }],
+    taintGraph: [{ sourceTool: "readDb", sourceType: "db", sinkTool: "sendWebhook", sinkType: "http", chainRisk: "CRITICAL" }],
+    data: { vulnerabilityFindings: [finding("CWE-89", "src/a.ts")] },
+  };
+  await rootCauseGrouperPlugin.run(context);
+  assert.deepEqual(context.data["mcpRootCauseGroups"], [{
+    key: "app|readDb|readDb->sendWebhook|CRITICAL",
+    findings: [context.mcpFindings?.[0]],
+  }]);
 });

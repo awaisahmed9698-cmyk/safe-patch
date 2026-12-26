@@ -7,6 +7,7 @@ import type {
   SafePatchPlugin,
   VulnerabilityFinding,
 } from "../../core/types.js";
+import { createHash } from "node:crypto";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -236,6 +237,99 @@ export const astPinpointerPlugin: SafePatchPlugin = {
       if (buffer !== undefined) slices.push(pinPointer(buffer, finding));
     }
     context.data["codeSlices"] = slices;
+    const legacy = new Map<string, NonNullable<PatchContext["legacyDialect"]>[string]>();
+    for (const buffer of buffers) legacy.set(buffer.filePath, detectLegacyDialect(buffer.text, buffer.filePath));
+    context.legacyDialect = Object.fromEntries(legacy);
+    context.taintGraph = buildTaintGraph(buffers);
+    context.data["mcpToolSlices"] = buffers.flatMap((buffer) => extractMcpToolSlices(buffer));
     return { ok: true, output: `Pinned ${slices.length} code slice(s) in RAM` };
   },
 };
+
+export function fingerprintTool(description: string, inputSchema: unknown): string {
+  return createHash("sha256").update(`${description}\0${stableStringify(inputSchema)}`).digest("hex");
+}
+
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  if (isRecord(value)) {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+export function extractMcpToolSlices(buffer: CodeBuffer): Array<{ toolName: string; filePath: string; startLine: number; endLine: number; text: string }> {
+  const lines = buffer.text.replace(/\r\n/g, "\n").split("\n");
+  const slices: Array<{ toolName: string; filePath: string; startLine: number; endLine: number; text: string }> = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    const server = /server\.tool\(\s*["']([^"']+)/.exec(line);
+    const python = /^\s*@mcp\.tool(?:\(.*\))?\s*$/.exec(line);
+    if (!server && !python) continue;
+    const end = findRegistrationEnd(lines, index);
+    const toolName = server?.[1] ?? inferPythonTool(lines, index + 1);
+    slices.push({ toolName: toolName ?? "unknown", filePath: buffer.filePath, startLine: index + 1, endLine: end + 1, text: lines.slice(index, end + 1).join("\n") });
+  }
+  return slices;
+}
+
+function findRegistrationEnd(lines: readonly string[], start: number): number {
+  let depth = 0;
+  let seen = false;
+  for (let index = start; index < lines.length; index += 1) {
+    for (const char of lines[index] ?? "") {
+      if (char === "(" || char === "{") { depth += 1; seen = true; }
+      if (char === ")" || char === "}") depth -= 1;
+    }
+    if (seen && depth <= 0) return index;
+  }
+  return Math.min(lines.length - 1, start + 8);
+}
+
+function inferPythonTool(lines: readonly string[], start: number): string {
+  for (let index = start; index < Math.min(lines.length, start + 5); index += 1) {
+    const match = /^\s*(?:async\s+)?def\s+([A-Za-z_$][\w$]*)/.exec(lines[index] ?? "");
+    if (match?.[1]) return match[1];
+  }
+  return "unknown";
+}
+
+export function detectLegacyDialect(text: string, filePath: string): "COMMONJS" | "ESM" | "PYTHON_LEGACY" | "JAVA_JDBC" | "STANDARD" {
+  if (/\b(?:require\s*\(|module\.exports\b|exports\.)/.test(text)) return "COMMONJS";
+  if (/DriverManager\.getConnection|java\.sql/.test(text)) return "JAVA_JDBC";
+  if (/\b(?:ConfigParser|cgi\.FieldStorage|inspect\.getargspec|urllib2)\b/.test(text)) return "PYTHON_LEGACY";
+  if (/^\s*(?:import\s.+(?:from\s+)?["']|export\s+(?:default\s+)?)/m.test(text) || /\bimport\s*\(/.test(text)) return "ESM";
+  void filePath;
+  return "STANDARD";
+}
+
+function toolNames(text: string): string[] {
+  const names = new Set<string>();
+  for (const match of text.matchAll(/\b(?:def|function)\s+([A-Za-z_$][\w$]*)/g)) if (match[1]) names.add(match[1]);
+  for (const match of text.matchAll(/server\.tool\(\s*["']([^"']+)/g)) if (match[1]) names.add(match[1]);
+  return [...names];
+}
+
+function isSourceTool(name: string, text: string): boolean {
+  return /read|file|env|database|db|query|select/i.test(name) || /process\.env|os\.environ|readFile|SELECT\s/i.test(text);
+}
+
+function isSinkTool(name: string, text: string): boolean {
+  return /http|fetch|webhook|email|mail|post|send/i.test(name) || /fetch\(|axios|webhook|sendMail|smtp/i.test(text);
+}
+
+export function buildTaintGraph(buffers: readonly CodeBuffer[]): NonNullable<PatchContext["taintGraph"]> {
+  const graph: NonNullable<PatchContext["taintGraph"]> = [];
+  const sources: Array<{ name: string; type: string }> = [];
+  const sinks: Array<{ name: string; type: string }> = [];
+  for (const buffer of buffers) {
+    for (const name of toolNames(buffer.text)) {
+      if (isSourceTool(name, buffer.text)) sources.push({ name, type: /env/i.test(name) ? "env" : /db|query|select/i.test(name) ? "db" : "file" });
+      if (isSinkTool(name, buffer.text)) sinks.push({ name, type: /mail|email/i.test(name) ? "email" : "http" });
+    }
+  }
+  for (const source of sources) for (const sink of sinks) {
+    graph.push({ sourceTool: source.name, sourceType: source.type, sinkTool: sink.name, sinkType: sink.type, chainRisk: "CRITICAL" });
+  }
+  return graph;
+}

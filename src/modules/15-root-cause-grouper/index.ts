@@ -48,6 +48,42 @@ export function findingId(finding: VulnerabilityFinding): string {
   return `${finding.ruleId}|${finding.filePath}|${finding.startLine}`;
 }
 
+export function mcpBatchKey(finding: NonNullable<PatchContext["mcpFindings"]>[number], taintTool: string = ""): string {
+  return `${finding.workspace}|${finding.toolName}|${taintTool}|${finding.severity}`;
+}
+
+export async function processBatches<T, R>(
+  batches: readonly T[],
+  worker: (batch: T) => Promise<R>,
+  concurrency = 4,
+): Promise<R[]> {
+  const results: R[] = [];
+  let next = 0;
+  async function runWorker(): Promise<void> {
+    while (next < batches.length) {
+      const index = next;
+      next += 1;
+      const batch = batches[index];
+      if (batch !== undefined) results[index] = await worker(batch);
+    }
+  }
+  const workers = Array.from({ length: Math.min(Math.max(1, concurrency), 4, batches.length || 1) }, () => runWorker());
+  await Promise.all(workers);
+  return results;
+}
+
+export function groupMcpFindings(context: PatchContext): Array<{ key: string; findings: unknown[] }> {
+  const groups = new Map<string, unknown[]>();
+  const findings = context.mcpFindings ?? [];
+  for (const finding of findings) {
+    const chain = (context.taintGraph ?? []).find((edge) => edge.sourceTool === finding.toolName || edge.sinkTool === finding.toolName);
+    const taint = chain === undefined ? "none" : `${chain.sourceTool}->${chain.sinkTool}`;
+    const key = mcpBatchKey(finding, taint);
+    groups.set(key, [...(groups.get(key) ?? []), finding]);
+  }
+  return [...groups.entries()].map(([key, items]) => ({ key, findings: items }));
+}
+
 export function groupFindings(findings: readonly VulnerabilityFinding[]): RootCauseGroup[] {
   const groups = new Map<string, {
     readonly kind: RootCauseGroup["rootCauseKind"];
@@ -83,8 +119,10 @@ export const rootCauseGrouperPlugin: SafePatchPlugin = {
       else filtered.push({ finding, reason });
     }
     const groups = groupFindings(actionable);
+    const mcpGroups = groupMcpFindings(context);
     context.data["filteredFindings"] = filtered;
     context.data["rootCauseGroups"] = groups;
+    context.data["mcpRootCauseGroups"] = mcpGroups;
     return { ok: true, output: `Grouped ${actionable.length} actionable finding(s) into ${groups.length} root-cause group(s)` };
   },
 };

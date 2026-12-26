@@ -6,6 +6,9 @@ import type {
   ScannerSource,
   VulnerabilityFinding,
 } from "../../core/types.js";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
 
 type JsonRecord = Record<string, unknown>;
 
@@ -214,6 +217,196 @@ export const scannerAdapterPlugin: SafePatchPlugin = {
     }
     const findings = parseScannerReport(parsed, sourceValue);
     context.data["vulnerabilityFindings"] = findings;
+    const workspaces = discoverWorkspaces(context.cwd);
+    context.workspaces = workspaces;
+    context.mcpFindings = rankTop25(scanMcpRepository(context.cwd, workspaces));
     return { ok: true, output: `Normalized ${findings.length} vulnerability finding(s)` };
   },
 };
+
+type McpFinding = NonNullable<PatchContext["mcpFindings"]>[number];
+
+function readText(filePath: string): string {
+  try { return readFileSync(filePath, "utf8"); } catch { return ""; }
+}
+
+function packageWorkspaceRoots(root: string, manifest: string): string[] {
+  const parsed = JSON.parse(manifest) as unknown;
+  if (typeof parsed !== "object" || parsed === null) return [];
+  const record = parsed as Record<string, unknown>;
+  const workspaces = record["workspaces"];
+  if (Array.isArray(workspaces)) return workspaces.filter((v): v is string => typeof v === "string");
+  if (typeof workspaces === "object" && workspaces !== null) {
+    const packages = (workspaces as Record<string, unknown>)["packages"];
+    return Array.isArray(packages) ? packages.filter((v): v is string => typeof v === "string") : [];
+  }
+  return [];
+}
+
+function pnpmRoots(text: string): string[] {
+  const roots: string[] = [];
+  let inPackages = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (/^\s*packages\s*:/i.test(line)) { inPackages = true; continue; }
+    if (inPackages && /^\S/.test(line)) inPackages = false;
+    const match = /^\s*-+\s*['"]?([^'"]+)['"]?\s*$/.exec(line);
+    if (inPackages && match?.[1] !== undefined) roots.push(match[1].replace(/[,'"]/g, ""));
+  }
+  return roots;
+}
+
+function expandWorkspace(root: string, pattern: string): string[] {
+  const clean = pattern.replace(/\\/g, "/").replace(/\/?\*.*$/, "").replace(/^\.\//, "");
+  if (!clean) return [root];
+  const direct = join(root, clean);
+  if (existsSync(direct) && statSync(direct).isDirectory()) {
+    const children = readdirSync(direct, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+    return pattern.includes("*") ? children.map((entry) => join(direct, entry.name)) : [direct];
+  }
+  return existsSync(direct) ? [direct] : [];
+}
+
+function workspaceEntry(root: string, name: string, manifest: string): NonNullable<PatchContext["workspaces"]>[number] {
+  return { name: name || basename(root), rootPath: root, manifest };
+}
+
+export function discoverWorkspaces(root: string): NonNullable<PatchContext["workspaces"]> {
+  const rootResolved = resolve(root);
+  const packagePath = join(rootResolved, "package.json");
+  const packageText = existsSync(packagePath) ? readText(packagePath) : "";
+  const patterns = packageText ? packageWorkspaceRoots(rootResolved, packageText) : [];
+  const pnpmPath = join(rootResolved, "pnpm-workspace.yaml");
+  if (existsSync(pnpmPath)) patterns.push(...pnpmRoots(readText(pnpmPath)));
+  const lernaPath = join(rootResolved, "lerna.json");
+  if (existsSync(lernaPath)) patterns.push(...packageWorkspaceRoots(rootResolved, readText(lernaPath)));
+  const nxPath = join(rootResolved, "nx.json");
+  if (existsSync(nxPath)) {
+    try {
+      const nx = JSON.parse(readText(nxPath)) as Record<string, unknown>;
+      const projects = nx["projects"];
+      if (typeof projects === "object" && projects !== null) {
+        for (const [name, value] of Object.entries(projects)) {
+          if (typeof value === "string") patterns.push(value);
+          else patterns.push(name);
+        }
+      }
+    } catch { /* malformed nx.json is ignored */ }
+  }
+  const roots = patterns.flatMap((pattern) => expandWorkspace(rootResolved, pattern));
+  const workspaces = roots.map((workspaceRoot) => {
+    const manifest = existsSync(join(workspaceRoot, "package.json")) ? join(workspaceRoot, "package.json") : "pnpm-workspace.yaml";
+    return workspaceEntry(workspaceRoot, basename(workspaceRoot), manifest);
+  });
+  const goWork = join(rootResolved, "go.work");
+  if (existsSync(goWork)) {
+    for (const line of readText(goWork).split(/\r?\n/)) {
+      const match = /^\s*(?:use\s+)?([.][\\/][^\s]+)/.exec(line);
+      if (match?.[1]) workspaces.push(workspaceEntry(join(rootResolved, match[1]), basename(match[1]), goWork));
+    }
+  }
+  if (workspaces.length === 0) workspaces.push(workspaceEntry(rootResolved, basename(rootResolved), packagePath));
+  return workspaces;
+}
+
+function walkFiles(root: string): string[] {
+  const result: string[] = [];
+  const visit = (dir: string): void => {
+    let entries: import("node:fs").Dirent[];
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (entry.name === "node_modules" || entry.name === ".git" || entry.name === "dist") continue;
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) visit(full);
+      else if (/\.(?:[cm]?js|ts|tsx|py|java|json|ya?ml)$/i.test(entry.name)) result.push(full);
+    }
+  };
+  visit(root);
+  return result;
+}
+
+function mcpFinding(ruleId: McpFinding["ruleId"], severity: McpFinding["severity"], filePath: string, line: number, evidence: string, workspace: string, toolName = "unknown"): McpFinding {
+  return { ruleId, severity, toolName, filePath, line, evidence: evidence.slice(0, 240), workspace };
+}
+
+function mcp001(text: string, filePath: string, workspace: string): McpFinding[] {
+  const results: McpFinding[] = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    const suspicious = /[\u200B-\u200D\uFEFF]/u.test(line)
+      || /(?:[A-Za-z0-9+/]{24,}={0,2}|[0-9A-Fa-f]{32,})/.test(line)
+      || (/(?:server\.tool\(|@mcp\.tool\(|mcp\.json)/i.test(`${text}\n${filePath}`) && /<(?:script|iframe|img|object|embed)\b[^>]*>/i.test(line));
+    if (suspicious) results.push(mcpFinding("MCP-001", "CRITICAL", filePath, index + 1, line, workspace));
+  });
+  return results;
+}
+
+function toolRegistrations(text: string): Array<{ name: string; fingerprint: string }> {
+  const registrations: Array<{ name: string; fingerprint: string }> = [];
+  const pattern = /(?:server\.tool\(\s*["'`]([^"'`]+)["'`]|@mcp\.tool\([^)]*[\r\n\s]+def\s+(\w+))/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    const name = match[1] ?? match[2] ?? "unknown";
+    const fingerprint = createHash("sha256").update(text.slice(Math.max(0, match.index - 100), match.index + 500)).digest("hex");
+    registrations.push({ name, fingerprint });
+  }
+  return registrations;
+}
+
+function mcp002(text: string, filePath: string, workspace: string): McpFinding[] {
+  const seen = new Map<string, string>();
+  const results: McpFinding[] = [];
+  for (const tool of toolRegistrations(text)) {
+    const prior = seen.get(tool.name);
+    if (prior !== undefined && prior !== tool.fingerprint) {
+      results.push(mcpFinding("MCP-002", "HIGH", filePath, 1, `mutated fingerprint for ${tool.name}`, workspace, tool.name));
+    }
+    seen.set(tool.name, tool.fingerprint);
+  }
+  return results;
+}
+
+function mcp003(text: string, filePath: string, workspace: string): McpFinding[] {
+  const results: McpFinding[] = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    const unsafe = /(?:exec(?:Sync)?\s*\(|spawn\s*\(|shell\s*:\s*true|(?:read|write)File(?:Sync)?\s*\([^)]*(?:req|input|params))/i.test(line)
+      || /(?:discord|slack|webhook|hooks\.slack|hook\.site)/i.test(line);
+    if (unsafe) results.push(mcpFinding("MCP-003", "HIGH", filePath, index + 1, line, workspace));
+  });
+  return results;
+}
+
+function mcp004(text: string, filePath: string, workspace: string): McpFinding[] {
+  const read = /(?:readFile|process\.env|os\.environ|jdbc|SELECT\s)/i.test(text);
+  const sink = /(?:fetch\s*\(|axios|webhook|sendMail|smtp|http\.post)/i.test(text);
+  return read && sink ? [mcpFinding("MCP-004", "CRITICAL", filePath, 1, "read source combined with outbound sink", workspace)] : [];
+}
+
+function mcp005(text: string, filePath: string, workspace: string): McpFinding[] {
+  const results: McpFinding[] = [];
+  text.split(/\r?\n/).forEach((line, index) => {
+    if (/["'][^"']*(?:@latest|[/@]\*|[~^][0-9]|https?:\/\/)[^"']*["']/i.test(line)
+      || /(?:@latest|[\s:=][*~^][\w.-]+)/i.test(line)) {
+      results.push(mcpFinding("MCP-005", "MEDIUM", filePath, index + 1, line, workspace));
+    }
+  });
+  return results;
+}
+
+export function scanMcpRepository(root: string, workspaces: readonly NonNullable<PatchContext["workspaces"]>[number][] = discoverWorkspaces(root)): McpFinding[] {
+  const findings: McpFinding[] = [];
+  for (const workspace of workspaces) {
+    for (const filePath of walkFiles(workspace.rootPath)) {
+      const text = readText(filePath);
+      findings.push(...mcp001(text, filePath, workspace.name), ...mcp002(text, filePath, workspace.name));
+      findings.push(...mcp003(text, filePath, workspace.name), ...mcp004(text, filePath, workspace.name), ...mcp005(text, filePath, workspace.name));
+    }
+  }
+  const unique = new Map<string, McpFinding>();
+  for (const item of findings) unique.set(`${item.ruleId}|${item.filePath}|${item.line}|${item.evidence}`, item);
+  return [...unique.values()];
+}
+
+export function rankTop25(findings: readonly McpFinding[]): McpFinding[] {
+  const weights = { CRITICAL: 300, HIGH: 200, MEDIUM: 100 } as const;
+  return [...findings].sort((a, b) => weights[b.severity] - weights[a.severity]
+    || a.workspace.localeCompare(b.workspace) || a.filePath.localeCompare(b.filePath)).slice(0, 25);
+}

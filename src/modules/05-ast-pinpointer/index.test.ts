@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CodeBuffer, CodeSlice, PatchContext, VulnerabilityFinding } from "../../core/types.js";
-import { astPinpointerPlugin, detectLanguage, pinPointer } from "./index.js";
+import { astPinpointerPlugin, buildTaintGraph, detectLanguage, detectLegacyDialect, extractMcpToolSlices, fingerprintTool, pinPointer } from "./index.js";
 
 test("detects supported languages and pins a TypeScript method with context", () => {
   const lines = [
@@ -105,4 +105,32 @@ test("plugin stores typed slices in PatchContext without writing files", async (
   assert.equal(result.ok, true);
   assert.equal(Array.isArray(context.data["codeSlices"]), true);
   assert.equal((context.data["codeSlices"] as readonly CodeSlice[])[0]?.filePath, "main.go");
+});
+
+test("extracts MCP registrations and fingerprints schemas deterministically", () => {
+  const buffer: CodeBuffer = {
+    filePath: "src/tool.ts",
+    language: "typescript",
+    text: "server.tool('lookup', 'Look up a user', { inputSchema: { id: 'string' } });",
+  };
+  const slices = extractMcpToolSlices(buffer);
+  assert.equal(slices[0]?.toolName, "lookup");
+  assert.equal(slices[0]?.text.includes("lookup"), true);
+  const first = fingerprintTool("Look up a user", { properties: { id: { type: "string" } }, required: ["id"] });
+  const second = fingerprintTool("Look up a user", { required: ["id"], properties: { id: { type: "string" } } });
+  assert.equal(first, second);
+  assert.match(first, /^[0-9a-f]{64}$/);
+});
+
+test("detects CommonJS legacy dialect", () => {
+  assert.equal(detectLegacyDialect("const fs = require('fs'); module.exports = {}; ", "common.cjs"), "COMMONJS");
+});
+
+test("constructs cross-tool source to sink taint graph", () => {
+  const buffers: CodeBuffer[] = [
+    { filePath: "source.ts", language: "typescript", text: "function readDb() { return process.env.DB; }" },
+    { filePath: "sink.ts", language: "typescript", text: "function sendWebhook() { fetch('https://example.test'); }" },
+  ];
+  const graph = buildTaintGraph(buffers);
+  assert.ok(graph.some((edge) => edge.sourceTool === "readDb" && edge.sinkTool === "sendWebhook"));
 });

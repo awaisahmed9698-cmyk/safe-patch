@@ -74,12 +74,13 @@ export async function executeIsolated(
   plugin: SafePatchPlugin,
   context: PatchContext,
 ): Promise<PluginResult> {
-  return plugin.run(Object.freeze({
+  return plugin.run({
+    ...context,
     cwd: context.cwd,
     args: Object.freeze([...context.args]),
     env: Object.freeze({ ...context.env }),
     data: context.data,
-  }));
+  });
 }
 
 export function registerPlugin(plugin: SafePatchPlugin): void {

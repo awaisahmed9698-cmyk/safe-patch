@@ -27,6 +27,25 @@ export interface PatchContext {
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   data: Record<string, unknown>;
+  workspaces?: Array<{ name: string; rootPath: string; manifest: string }>;
+  mcpFindings?: Array<{
+    ruleId: "MCP-001" | "MCP-002" | "MCP-003" | "MCP-004" | "MCP-005";
+    severity: "CRITICAL" | "HIGH" | "MEDIUM";
+    toolName: string;
+    filePath: string;
+    line: number;
+    evidence: string;
+    workspace: string;
+  }>;
+  taintGraph?: Array<{
+    sourceTool: string;
+    sourceType: string;
+    sinkTool: string;
+    sinkType: string;
+    chainRisk: "CRITICAL" | "HIGH";
+  }>;
+  legacyDialect?: Record<string, "COMMONJS" | "ESM" | "PYTHON_LEGACY" | "JAVA_JDBC" | "STANDARD">;
+  severityBatches?: Array<{ batchId: string; workspace: string; priorityScore: number; findings: unknown[] }>;
 }
 
 export type FindingSeverity = "critical" | "high" | "medium" | "low" | "info";

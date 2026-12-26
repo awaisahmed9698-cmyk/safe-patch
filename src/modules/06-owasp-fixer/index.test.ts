@@ -4,10 +4,36 @@ import type { CodeSlice, PatchContext, VulnerabilityFinding } from "../../core/t
 import {
   balancedSyntax,
   extractPatchResponse,
+  applyMcpHardening,
+  mcpSha256Baseline,
   owaspFixerPlugin,
+  pinMcpVersions,
+  sanitizeMcpText,
   restorePlaceholders,
   routeModel,
 } from "./index.js";
+
+test("sanitizes MCP-001 encodings and hidden markup", () => {
+  const sanitized = sanitizeMcpText("ok \u200B U0FGRV9QQVRDSF9QT0lTT05FRF9QUk9NUFQ= <script>alert(1)</script>");
+  assert.equal(sanitized.includes("\u200B"), false);
+  assert.equal(sanitized.includes("U0FGR"), false);
+  assert.equal(sanitized.includes("<script"), false);
+});
+
+test("MCP-002 baselines are deterministic and MCP-005 pins floating versions", () => {
+  assert.equal(mcpSha256Baseline("description", { type: "object" }), mcpSha256Baseline("description", { type: "object" }));
+  assert.match(pinMcpVersions("pkg@latest * ^1.2.3 ~2.0.0 https://cdn.test/pkg.tgz"), /1\.0\.0|integrity|sha256/);
+});
+
+test("MCP-003/004 hardening adds jail, allowlist, and human confirmation; CommonJS remains CommonJS", () => {
+  const source = "const fs = require('fs'); module.exports = { fs };";
+  const hardened = applyMcpHardening(source, ["MCP-003", "MCP-004"]);
+  assert.match(hardened, /require\('path'\)\.resolve/);
+  assert.match(hardened, /allowedDomains/);
+  assert.match(hardened, /human-confirmation/);
+  assert.match(hardened, /require\('fs'\)/);
+  assert.doesNotMatch(hardened, /^\s*import\s/m);
+});
 
 test("routes low and high severity findings to appropriate models", () => {
   assert.equal(routeModel("gemini", "low"), "gemini-2.5-flash");

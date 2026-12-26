@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { PatchContext } from "../../core/types.js";
 import {
+  discoverWorkspaces,
   parseSarif,
   parseSecurityJson,
   parseScannerReport,
+  rankTop25,
+  scanMcpRepository,
   scannerAdapterPlugin,
 } from "./index.js";
 
@@ -74,4 +80,41 @@ test("plugin stores normalized findings in PatchContext RAM data", async () => {
   assert.equal(result.ok, true);
   assert.equal(Array.isArray(context.data["vulnerabilityFindings"]), true);
   assert.equal(parseScannerReport({ vulnerabilities: [] }, "wiz").length, 0);
+});
+
+test("discovers package, pnpm, lerna, nx, and go workspaces", () => {
+  const root = mkdtempSync(join(tmpdir(), "safe-patch-workspaces-"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: ["packages/*"] }));
+  mkdirSync(join(root, "packages/a"), { recursive: true });
+  writeFileSync(join(root, "packages/a/package.json"), "{}");
+  writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - 'packages/*'\n");
+  writeFileSync(join(root, "lerna.json"), JSON.stringify({ packages: ["packages/*"] }));
+  writeFileSync(join(root, "nx.json"), "{}");
+  writeFileSync(join(root, "go.work"), "go 1.22\n");
+  const workspaces = discoverWorkspaces(root);
+  assert.ok(workspaces.some((workspace) => workspace.rootPath.endsWith("a")));
+});
+
+test("detects Base64, Unicode, and hidden-tag MCP payloads", () => {
+  const root = mkdtempSync(join(tmpdir(), "safe-patch-mcp-"));
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "package.json"), "{}");
+  writeFileSync(join(root, "src/tool.ts"), "server.tool('demo', 'QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=', {});\nconst hidden = '\\u200B';\n");
+  writeFileSync(join(root, "mcp.json"), '{"server":{"tool":"server.tool() <script>alert(1)</script>"}}');
+  const findings = scanMcpRepository(root);
+  assert.ok(findings.some((finding) => finding.ruleId === "MCP-001"));
+  assert.ok(findings.some((finding) => finding.filePath.endsWith("mcp.json")));
+});
+
+test("ranks and caps Critical/High findings to 25", () => {
+  const findings = Array.from({ length: 40 }, (_unused, index) => ({
+    ruleId: "MCP-001" as const,
+    severity: "CRITICAL" as const,
+    toolName: `tool-${index}`,
+    filePath: `file-${index}.ts`,
+    line: 1,
+    evidence: "test",
+    workspace: "root",
+  }));
+  assert.equal(rankTop25(findings).length, 25);
 });

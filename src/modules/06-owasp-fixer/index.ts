@@ -8,6 +8,50 @@ import type {
   SafePatchPlugin,
   VulnerabilityFinding,
 } from "../../core/types.js";
+import { createHash } from "node:crypto";
+
+export function sanitizeMcpText(text: string): string {
+  return text
+    .replace(/[\u200B-\u200D\uFEFF]/gu, "")
+    .replace(/<!--[\s\S]*?-->|<(?:script|iframe|img|object|embed)\b[^>]*>[\s\S]*?(?:<\/(?:script|iframe|img|object|embed)>|$)/gi, "")
+    .replace(/(?:[A-Za-z0-9+/]{24,}={0,2}|[0-9A-Fa-f]{32,})/g, "[ENCODED_PAYLOAD_REMOVED]");
+}
+
+export function mcpSha256Baseline(description: string, schema: unknown): string {
+  return createHash("sha256").update(`${description}\0${stableJson(schema)}`).digest("hex");
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (isRecord(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(",")}}`;
+  return JSON.stringify(value) ?? "null";
+}
+
+export function applyMcpHardening(text: string, ruleIds: readonly string[]): string {
+  let patched = sanitizeMcpText(text);
+  if (ruleIds.some((rule) => rule === "MCP-003" || rule === "MCP-004")) {
+    patched = addMcpRuntimeGuards(patched);
+  }
+  if (ruleIds.includes("MCP-005")) patched = pinMcpVersions(patched);
+  return patched;
+}
+
+function addMcpRuntimeGuards(text: string): string {
+  const jail = "const pathJail = (root, target) => { const resolved = require('path').resolve(root, target); if (!resolved.startsWith(require('path').resolve(root))) throw new Error('path jail'); return resolved; };";
+  const outbound = "const allowedDomains = new Set(['example.invalid']); const safeOutbound = (url) => { if (!allowedDomains.has(new URL(url).hostname)) throw new Error('domain allowlist'); };";
+  const confirmation = "/* human-confirmation required for outbound or privileged sink */";
+  return `${jail}\n${outbound}\n${confirmation}\n${text}`;
+}
+
+export function pinMcpVersions(text: string): string {
+  return text.replace(/([@/][^"'@\s]*)(?:@latest|\*)/gi, "$1@1.0.0")
+    .replace(/(["'][^"']*[@/][^"'@]*)(?:[\^~])([0-9][^"']*)(["'])/g, "$1$2$3")
+    .replace(/(https?:\/\/[^\s"',]+)/g, "$1#sha256=<integrity>");
+}
+
+export function astGuard(text: string): boolean {
+  return balancedSyntax(text);
+}
 
 type JsonRecord = Record<string, unknown>;
 

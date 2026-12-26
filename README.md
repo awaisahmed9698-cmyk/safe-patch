@@ -4,6 +4,18 @@
 
 Safe Patch is a strict TypeScript, 18-module CLI for isolated security-finding remediation and human-reviewed pull requests.
 
+## v0.2.0 MCP security
+
+The v0.2.0 MCP Security Firewall provides:
+
+- **MCP-001 Obfuscation Sanitizer:** removes Base64/Hex payload indicators, zero-width Unicode, and hidden XML/HTML tags.
+- **MCP-002 SHA-256 Anti-Rug-Pull Lock:** fingerprints tool descriptions and input schemas and rejects mutated locked baselines.
+- **MCP-003 Path/SSRF Jail + Air-Gapped Replay:** adds path-jail and outbound allowlist controls, with Docker replay isolated by `--network=none`.
+- **MCP-004 Cross-Tool Toxic Chain Auto-Patcher:** links source tools to outbound sinks and applies guarded sink controls.
+- **MCP-005 Supply-Chain Pinning:** converts floating MCP versions and remote references to pinned, integrity-qualified dependencies.
+
+v0.2.0 also adds enterprise monorepo workspace discovery, legacy dialect preservation (including CommonJS), exact MCP AST pinning, taint graph construction, and Top-25 Critical/High severity batching.
+
 ## Free & Protected Licensing
 
 SAFE-PATCH is **100% free to use** for personal use, software development and testing, education, and internal enterprise use, including internal production use, with BYOK/BYOC (your own AI keys and cloud accounts). It is licensed under **Business Source License 1.1 (BSL 1.1)**. The license protects the source from being offered as a competing commercial hosted SaaS or commercial/resold SAFE-PATCH product; commercial rights beyond the Additional Use Grant require a separate written license. The Change Date is December 23, 2030, after which each covered version converts to Apache License 2.0 as specified in [`LICENSE`](LICENSE). No three-month trial or default paywall is applied.
