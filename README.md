@@ -258,3 +258,54 @@ docker run --rm --read-only --network=none --volume C:\tmp\safe-patch-live-test\
 ```
 
 The command completed with exit code `0` and no output (successful syntax check), demonstrating `--read-only --network=none --rm` operation.
+
+## Verified Real-World Benchmark & Live Proof Report (v0.2.0)
+
+Captured 2026-12-26 in an isolated Windows test bench outside this repository.
+The public repositories below were shallow-cloned; SAFE-PATCH's local Module 03 MCP
+scanner was run read-only against them and no upstream pull requests or pushes were
+created. The CLI's conventional JavaScript entry-point scan was also exercised
+against each clone. Repository and local absolute paths are sanitized below.
+
+| Repository | Shallow commit | Monorepo/workspace detection | MCP / OWASP triggers | Scanner time | AST/sandbox verification |
+| --- | --- | --- | --- | --- | --- |
+| [modelcontextprotocol/servers](https://github.com/modelcontextprotocol/servers) | `aeb33c4a7f9761f1428760579209344cbb7cb997` | 7 workspaces (`everything`, `fetch`, `filesystem`, `git`, `memory`, `sequentialthinking`, `time`) | MCP-001, MCP-003, MCP-004, MCP-005 | 13.970 s | No conventional CLI entry point; scanner completed locally; Docker/AST proof below |
+| [microsoft/playwright-mcp](https://github.com/microsoft/playwright-mcp) | `1c98b42f8df6dfc2bcc58932e1232087b3a2f995` | 1 workspace | MCP-001, MCP-003, MCP-004, MCP-005 | 0.372 s | CLI scan completed; no findings at conventional entry point |
+| [github/github-mcp-server](https://github.com/github/github-mcp-server) | `abadc771cdadacb4de16dc59dd8faf748ee82ab6` | 1 workspace | MCP-001, MCP-005 | 6.522 s | No conventional JavaScript CLI entry point; scanner completed locally |
+
+MCP-002 did not trigger in these sampled scans. OWASP mappings for MCP-003 and
+MCP-004 are treated as path-control and outbound/SSRF-taint risk surfaces,
+respectively. Counts are intentionally not reported as vulnerability counts:
+the scanner's evidence-only output is line-oriented and may include benign matches.
+
+An isolated proof fixture outside the repository was used for the compiled CLI
+`scan` path. It produced the following local proof:
+
+```text
+Initial findings: [sql-injection, hardcoded-secret]
+AST syntax check: passed
+Docker sandbox: passed (--network=none --rm)
+Post-fix findings: []
+CLI exit: 0
+Execution time: 26.321 s
+```
+
+Before vs. after unified diff emitted from the proof run (sensitive and machine
+paths removed; the secret value is a non-secret benchmark placeholder):
+
+```diff
+--- a/app.js
++++ b/app.js
+@@ -1,5 +1,5 @@
+-const dbPassword = "bench-only-placeholder";
++const dbPassword = process.env.DB_PASSWORD ?? "";
+
+ function lookupUser(db, userId) {
+-  return db.query("SELECT * FROM users WHERE id = '" + userId + "'");
++  return db.query("SELECT * FROM users WHERE id = ?", [userId]);
+ }
+```
+
+The three public-clone directories and proof fixture were kept outside the
+SAFE-PATCH repository. No remote pull requests or upstream pushes were made,
+and no secrets were copied into this report or repository.
