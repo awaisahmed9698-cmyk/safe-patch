@@ -309,3 +309,10 @@ paths removed; the secret value is a non-secret benchmark placeholder):
 The three public-clone directories and proof fixture were kept outside the
 SAFE-PATCH repository. No remote pull requests or upstream pushes were made,
 and no secrets were copied into this report or repository.
+
+## Commercial Licensing & Acquisition
+
+SAFE-PATCH is licensed under BSL 1.1. For enterprise licensing, custom integration, or full IP acquisition inquiries, please contact:
+
+* **Email:** awaisahmed9698@gmail.com
+* **GitHub:** [@awaisahmed9698-cmyk](https://github.com/awaisahmed9698-cmyk)
