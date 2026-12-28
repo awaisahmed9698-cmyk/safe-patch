@@ -41,6 +41,12 @@ jobs:
           fail-on: high
 ```
 
+## Verified Live Verification Report (v0.3.0)
+
+Verified 2026-12-28 against public MCP servers commit `aeb33c4a7f9761f1428760579209344cbb7cb997`: the 18-module architecture audit passed, all 18 module folders had tests, zero direct cross-module imports/explicit `any` types/direct `child_process.exec` calls were found, and typecheck, build, and tests passed 103/103. Workspace discovery found 7 workspaces and the MCP module scan emitted 2,299 findings in the public snapshot; an isolated read-only MCP fixture exercised MCP-001 through MCP-005.
+
+The v0.3.0 proof generated one Source-to-Sink taint trace and architectural root-cause group, produced an Evidence Repair Plan with AST and taint proof, and successfully generated a framework-matched permanent regression test after replay verification. Docker Desktop's air-gapped `--network=none --read-only --rm` proof passed.
+
 ## Verified Live Verification Report (v0.2.2)
 
 Verified 2026-12-28 against SAFE-PATCH commit `675fb6166089fa050e15f916a64d78a3ca5b49ed`: all 18 module folders and test files were present, no direct cross-module imports were found, and `npm run build` plus `npm test` passed 100/100 tests. Live `--demo` output detected MCP-001, MCP-002, and MCP-003/SSRF findings, generated the safe patch diff, and reported a 92/100 safety score. SARIF export was valid JSON with `$schema`, `version: "2.1.0"`, and `runs`; `--fail-on high` exited 1.
