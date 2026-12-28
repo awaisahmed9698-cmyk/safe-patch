@@ -1,5 +1,6 @@
 # Safe Patch
 [![Listed in ToolIndex](https://toolindex.org/assets/badges/listed.svg)](https://toolindex.org)
+[![Listed in ToolIndex](https://toolindex.org/badges/safe-patch-17b13bba.svg)](https://toolindex.org/tools/safe-patch-17b13bba/)
 
 [![npm version](https://img.shields.io/npm/v/safe-patch.svg)](https://www.npmjs.com/package/safe-patch)
 
