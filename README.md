@@ -5,6 +5,10 @@
 
 Safe Patch is a strict TypeScript, 18-module CLI for isolated security-finding remediation and human-reviewed pull requests.
 
+## v0.3.0 capabilities
+
+SAFE-PATCH v0.3.0 adds lightweight source-to-sink taint tracing, architectural root-cause grouping, evidence-backed repair plans for PR descriptions, and permanent framework-matched security regression tests generated after successful air-gapped exploit replay verification.
+
 ## Try in 10 Seconds (`npx safe-patch@0.2.2 scan --demo`)
 
 Run the built-in MCP security demonstration without API keys or Docker:

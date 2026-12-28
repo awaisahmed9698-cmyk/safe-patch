@@ -44,6 +44,16 @@ export interface PatchContext {
     sinkType: string;
     chainRisk: "CRITICAL" | "HIGH";
   }>;
+  taintTrace?: Array<{
+    source: string;
+    hops: string[];
+    sink: string;
+    missingSanitizer: string;
+  }>;
+  evidenceRepairPlans?: Array<{
+    findingId: string;
+    plan: EvidenceRepairPlan;
+  }>;
   legacyDialect?: Record<string, "COMMONJS" | "ESM" | "PYTHON_LEGACY" | "JAVA_JDBC" | "STANDARD">;
   severityBatches?: Array<{ batchId: string; workspace: string; priorityScore: number; findings: unknown[] }>;
 }
@@ -109,6 +119,23 @@ export interface GeneratedPatch {
   readonly rationale: string;
   readonly provider: AiProvider;
   readonly model: string;
+}
+
+export interface EvidenceRepairPlan {
+  readonly rootCauseEvidence: {
+    readonly astNode: string;
+    readonly taintTraceProof: string;
+  };
+  readonly fixStrategy: string;
+  readonly blastRadius: {
+    readonly affectedCallers: readonly string[];
+    readonly affectedFiles: readonly string[];
+    readonly breakingChangeRisk: "LOW" | "MEDIUM" | "HIGH";
+  };
+  readonly verificationCriteria: {
+    readonly exploitInputMustFail: string;
+    readonly benignInputMustPass: string;
+  };
 }
 
 export interface PullRequestResult {
@@ -196,7 +223,7 @@ export interface FilteredFinding {
 
 export interface RootCauseGroup {
   readonly rootCauseKey: string;
-  readonly rootCauseKind: "rule" | "dependency" | "base-image" | "tainted-helper";
+  readonly rootCauseKind: "rule" | "dependency" | "base-image" | "tainted-helper" | "architectural-root-cause";
   readonly findingCount: number;
   readonly filePaths: readonly string[];
   readonly findingIds: readonly string[];

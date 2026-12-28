@@ -35,7 +35,38 @@ export function filterReason(finding: VulnerabilityFinding): FilteredFinding["re
   return undefined;
 }
 
-export function rootCauseKey(finding: VulnerabilityFinding): { readonly key: string; readonly kind: RootCauseGroup["rootCauseKind"] } {
+function traceRoot(trace: NonNullable<PatchContext["taintTrace"]>[number]): string {
+  const identifiers = trace.source.match(/[A-Za-z_$][\w$]*/g) ?? [];
+  const sourceRoot = [...identifiers].reverse().find((identifier) =>
+    !/^(req|request|process|env|prompt|llm|params|args|query|body|headers|mcp|tool)$/i.test(identifier));
+  return sourceRoot ?? trace.hops[0] ?? "tainted-input";
+}
+
+function traceMatchesFinding(
+  trace: NonNullable<PatchContext["taintTrace"]>[number],
+  finding: VulnerabilityFinding,
+): boolean {
+  const text = `${finding.ruleId} ${finding.message}`.toLowerCase();
+  const roots = [traceRoot(trace), trace.source, ...trace.hops, trace.sink]
+    .map((value) => value.toLowerCase())
+    .filter((value) => value.length >= 3);
+  if (roots.some((root) => text.includes(root))) return true;
+  const sink = trace.sink.toLowerCase();
+  if (/fetch|get|request|http|mcp/.test(sink) && /fetch|http|ssrf|request|mcp|sink/.test(text)) return true;
+  if (/execfile|exec/.test(sink) && /exec|command|process|shell/.test(text)) return true;
+  if (/query|execute|sql/.test(sink) && /sql|query|database|db/.test(text)) return true;
+  if (/readfile|writefile|appendfile|unlink|mkdir|rm|fs/.test(sink) && /file|fs|path|write|read/.test(text)) return true;
+  return false;
+}
+
+export function rootCauseKey(
+  finding: VulnerabilityFinding,
+  taintTrace: readonly NonNullable<PatchContext["taintTrace"]>[number][] = [],
+): { readonly key: string; readonly kind: RootCauseGroup["rootCauseKind"] } {
+  const matchingTrace = taintTrace.find((trace) => traceMatchesFinding(trace, finding));
+  if (matchingTrace !== undefined) {
+    return { key: `architectural:${traceRoot(matchingTrace)}`, kind: "architectural-root-cause" };
+  }
   const text = `${finding.ruleId} ${finding.message}`.toLowerCase();
   const helper = text.match(/(?:tainted|shared)\s+(?:helper|function)\s+([a-z0-9_.]+)/);
   if (helper?.[1] !== undefined) return { key: `helper:${helper[1]}`, kind: "tainted-helper" };
@@ -84,13 +115,16 @@ export function groupMcpFindings(context: PatchContext): Array<{ key: string; fi
   return [...groups.entries()].map(([key, items]) => ({ key, findings: items }));
 }
 
-export function groupFindings(findings: readonly VulnerabilityFinding[]): RootCauseGroup[] {
+export function groupFindings(
+  findings: readonly VulnerabilityFinding[],
+  taintTrace: readonly NonNullable<PatchContext["taintTrace"]>[number][] = [],
+): RootCauseGroup[] {
   const groups = new Map<string, {
     readonly kind: RootCauseGroup["rootCauseKind"];
     readonly findings: VulnerabilityFinding[];
   }>();
   for (const finding of findings) {
-    const root = rootCauseKey(finding);
+    const root = rootCauseKey(finding, taintTrace);
     const existing = groups.get(root.key);
     if (existing === undefined) groups.set(root.key, { kind: root.kind, findings: [finding] });
     else existing.findings.push(finding);
@@ -118,7 +152,7 @@ export const rootCauseGrouperPlugin: SafePatchPlugin = {
       if (reason === undefined) actionable.push(finding);
       else filtered.push({ finding, reason });
     }
-    const groups = groupFindings(actionable);
+    const groups = groupFindings(actionable, context.taintTrace ?? []);
     const mcpGroups = groupMcpFindings(context);
     context.data["filteredFindings"] = filtered;
     context.data["rootCauseGroups"] = groups;

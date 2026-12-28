@@ -241,10 +241,69 @@ export const astPinpointerPlugin: SafePatchPlugin = {
     for (const buffer of buffers) legacy.set(buffer.filePath, detectLegacyDialect(buffer.text, buffer.filePath));
     context.legacyDialect = Object.fromEntries(legacy);
     context.taintGraph = buildTaintGraph(buffers);
+    context.taintTrace = buildTaintTraces(buffers);
     context.data["mcpToolSlices"] = buffers.flatMap((buffer) => extractMcpToolSlices(buffer));
     return { ok: true, output: `Pinned ${slices.length} code slice(s) in RAM` };
   },
 };
+
+interface TaintState {
+  readonly source: string;
+  readonly hops: readonly string[];
+}
+
+const inputSourcePattern = /(?:req(?:uest)?(?:\.|\[|\b)|process\.env|process\.argv|prompt|llm|model|params?|args?|query|body|headers?|mcp|tool(?:Input|Arguments)?)/i;
+const sinkPattern = /(?:execFile\s*\(|(?:db\.)?(?:query|execute|exec)\s*\(|(?:fs\.)?(?:readFile|writeFile|appendFile|unlink|mkdir|rm)\s*\(|fetch\s*\(|(?:axios\.)?(?:get|post|request)\s*\(|server\.tool\s*\(|mcp\.tool\s*\(|(?:tool|invoke)[A-Za-z0-9_]*\s*\()/i;
+const sanitizerPattern = /(?:sanitize|validated?|escape|encode|allowlist|allowList|schema|parameterize|preparedStatement)/i;
+
+function identifierInText(identifier: string, text: string): boolean {
+  const words: string[] = text.match(/[A-Za-z_$][\w$]*/g) ?? [];
+  return words.includes(identifier);
+}
+
+export function buildTaintTraces(buffers: readonly CodeBuffer[]): NonNullable<PatchContext["taintTrace"]> {
+  const traces: Array<{ source: string; hops: string[]; sink: string; missingSanitizer: string }> = [];
+  for (const buffer of buffers) {
+    const taints = new Map<string, TaintState>();
+    const lines = buffer.text.replace(/\r\n/g, "\n").split("\n");
+    for (const [index, rawLine] of lines.entries()) {
+      const line = rawLine ?? "";
+      const assignment = /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?:[:][^=]+)?=\s*(.+)$/.exec(line)
+        ?? /([A-Za-z_$][\w$]*)\s*=\s*(.+)$/.exec(line);
+      if (assignment?.[1] !== undefined && assignment[2] !== undefined) {
+        const target = assignment[1];
+        const expression = assignment[2];
+        if (inputSourcePattern.test(expression)) {
+          taints.set(target, { source: expression.trim(), hops: [target] });
+        } else {
+          for (const [taintedName, state] of taints) {
+            if (!identifierInText(taintedName, expression)) continue;
+            const call = /^([A-Za-z_$][\w$]*)\s*\(/.exec(expression);
+            const hop = call?.[1] ?? target;
+            taints.set(target, { source: state.source, hops: [...state.hops, hop, target] });
+            break;
+          }
+        }
+      }
+
+      if (!sinkPattern.test(line)) continue;
+      const sinkMatch = /([A-Za-z_$][\w$.]*(?:execFile|query|execute|exec|readFile|writeFile|appendFile|unlink|mkdir|rm|fetch|get|post|request|tool)\s*\(|(?:server|mcp)\.tool\s*\()/i.exec(line);
+      const sink = sinkMatch?.[0]?.trim() ?? line.trim();
+      for (const [taintedName, state] of taints) {
+        if (!identifierInText(taintedName, line)) continue;
+        const sanitized = sanitizerPattern.test(lines.slice(Math.max(0, index - 5), index + 1).join("\n"));
+        traces.push({
+          source: state.source,
+          hops: [...new Set([...state.hops, taintedName])],
+          sink,
+          missingSanitizer: sanitized ? "none" : "no sanitizer detected",
+        });
+        break;
+      }
+    }
+  }
+  return traces;
+}
 
 export function fingerprintTool(description: string, inputSchema: unknown): string {
   return createHash("sha256").update(`${description}\0${stableStringify(inputSchema)}`).digest("hex");

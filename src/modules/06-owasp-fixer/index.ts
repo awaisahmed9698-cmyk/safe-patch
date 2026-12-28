@@ -1,6 +1,7 @@
 import type {
   AiProvider,
   CodeSlice,
+  EvidenceRepairPlan,
   GeneratedPatch,
   PatchContext,
   PluginResult,
@@ -215,6 +216,112 @@ export function extractPatchResponse(text: string): { patch: string; rationale: 
   return { patch: trimmed, rationale: "Generated patch" };
 }
 
+function findingId(finding: VulnerabilityFinding): string {
+  return `${finding.ruleId}|${finding.filePath}|${finding.startLine}`;
+}
+
+function exactAstNode(slice: CodeSlice | undefined): string {
+  if (slice === undefined) return "AST node unavailable: no code slice matched";
+  const vulnerableLine = slice.text
+    .split(/\r?\n/)
+    [(slice.vulnerableStartLine - slice.sliceStartLine)];
+  return vulnerableLine?.trim() || "AST node unavailable: vulnerable line outside slice";
+}
+
+function traceProof(trace: NonNullable<PatchContext["taintTrace"]>[number] | undefined): string {
+  if (trace === undefined) return "No source-to-sink taint trace available";
+  return `${trace.source} -> ${trace.hops.join(" -> ")} -> ${trace.sink}; missing sanitizer: ${trace.missingSanitizer}`;
+}
+
+function matchingTrace(finding: VulnerabilityFinding, traces: readonly NonNullable<PatchContext["taintTrace"]>[number][]):
+  NonNullable<PatchContext["taintTrace"]>[number] | undefined {
+  const text = `${finding.ruleId} ${finding.message}`.toLowerCase();
+  return traces.find((trace) => {
+    const sink = trace.sink.toLowerCase();
+    if (/fetch|http|ssrf|request|mcp/.test(text) && /fetch|http|request|mcp/.test(sink)) return true;
+    if (/exec|command|shell/.test(text) && /exec/.test(sink)) return true;
+    if (/sql|query|database/.test(text) && /query|execute|sql/.test(sink)) return true;
+    if (/file|fs|path|read|write/.test(text) && /file|fs|read|write|unlink|mkdir|rm/.test(sink)) return true;
+    return trace.hops.some((hop) => text.includes(hop.toLowerCase()));
+  });
+}
+
+function affectedCallers(fullFile: string | undefined): readonly string[] {
+  if (fullFile === undefined) return [];
+  const names = new Set<string>();
+  for (const match of fullFile.matchAll(/(?:function\s+([A-Za-z_$][\w$]*)|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=)/g)) {
+    const name = match[1] ?? match[2];
+    if (name !== undefined) names.add(name);
+  }
+  return [...names];
+}
+
+function fixStrategy(finding: VulnerabilityFinding, dialect: string | undefined): string {
+  const dialectNote = dialect === undefined ? "Preserve the detected source syntax" : `Preserve the ${dialect} dialect and surrounding syntax`;
+  if (/sql|query|database/i.test(finding.message)) return `Replace string-built SQL with a parameterized/prepared statement at the sink; ${dialectNote}.`;
+  if (/exec|command|shell/i.test(finding.message)) return `Use an argument-array execFile-style call and remove shell interpretation at the sink; ${dialectNote}.`;
+  if (/file|fs|path/i.test(finding.message)) return `Resolve and constrain paths/inputs before filesystem access and fail closed; ${dialectNote}.`;
+  if (/fetch|http|ssrf|request/i.test(finding.message)) return `Validate and allowlist outbound destinations before the fetch/request sink; ${dialectNote}.`;
+  return `Validate untrusted input and enforce it at the dangerous sink without rewriting unrelated legacy syntax; ${dialectNote}.`;
+}
+
+function verificationCriteria(finding: VulnerabilityFinding): EvidenceRepairPlan["verificationCriteria"] {
+  if (/sql|query|database/i.test(finding.message)) return {
+    exploitInputMustFail: "' OR 1=1 --",
+    benignInputMustPass: "123",
+  };
+  if (/exec|command|shell/i.test(finding.message)) return {
+    exploitInputMustFail: "safe; cat /etc/passwd",
+    benignInputMustPass: "safe",
+  };
+  if (/file|fs|path/i.test(finding.message)) return {
+    exploitInputMustFail: "../../etc/passwd",
+    benignInputMustPass: "allowed.txt",
+  };
+  if (/fetch|http|ssrf|request/i.test(finding.message)) return {
+    exploitInputMustFail: "http://169.254.169.254/latest/meta-data/",
+    benignInputMustPass: "https://example.invalid/health",
+  };
+  return { exploitInputMustFail: "UNTRUSTED_PAYLOAD", benignInputMustPass: "valid benign payload" };
+}
+
+export function synthesizeEvidenceRepairPlan(
+  finding: VulnerabilityFinding,
+  slice: CodeSlice | undefined,
+  traces: readonly NonNullable<PatchContext["taintTrace"]>[number][],
+  fullFile: string | undefined,
+  dialect: string | undefined,
+): EvidenceRepairPlan {
+  const trace = matchingTrace(finding, traces);
+  const callers = affectedCallers(fullFile);
+  const risk: EvidenceRepairPlan["blastRadius"]["breakingChangeRisk"] =
+    callers.length > 8 ? "HIGH" : callers.length > 3 ? "MEDIUM" : "LOW";
+  return {
+    rootCauseEvidence: { astNode: exactAstNode(slice), taintTraceProof: traceProof(trace) },
+    fixStrategy: fixStrategy(finding, dialect),
+    blastRadius: {
+      affectedCallers: callers,
+      affectedFiles: [finding.filePath],
+      breakingChangeRisk: risk,
+    },
+    verificationCriteria: verificationCriteria(finding),
+  };
+}
+
+export function renderEvidenceRepairPlanMarkdown(plan: EvidenceRepairPlan): string {
+  const callers = plan.blastRadius.affectedCallers.join(", ") || "None identified";
+  const files = plan.blastRadius.affectedFiles.join(", ") || "None identified";
+  return [
+    "## Evidence Repair Plan",
+    "",
+    `- **Root-cause evidence:** AST node: \`${plan.rootCauseEvidence.astNode}\``,
+    `- **Taint proof:** ${plan.rootCauseEvidence.taintTraceProof}`,
+    `- **Fix strategy:** ${plan.fixStrategy}`,
+    `- **Blast radius:** ${plan.blastRadius.breakingChangeRisk} (callers: ${callers}; files: ${files})`,
+    `- **Verification:** Exploit input must fail: \`${plan.verificationCriteria.exploitInputMustFail}\`; benign input must pass: \`${plan.verificationCriteria.benignInputMustPass}\``,
+  ].join("\n");
+}
+
 function promptFor(slice: CodeSlice, finding: VulnerabilityFinding): string {
   return [
     "Return JSON with fields patch and rationale.",
@@ -334,6 +441,23 @@ export const owaspFixerPlugin: SafePatchPlugin = {
     if (slices.length === 0 || findings.length === 0) {
       return { ok: false, error: "codeSlices and vulnerabilityFindings are required" };
     }
+    const traces = context.taintTrace ?? [];
+    const evidenceRepairPlans = findings.map((finding) => {
+      const slice = slices.find((candidate) => candidate.filePath === finding.filePath);
+      const plan = synthesizeEvidenceRepairPlan(
+        finding,
+        slice,
+        traces,
+        fullFileBuffer(context, finding.filePath),
+        context.legacyDialect?.[finding.filePath],
+      );
+      return { findingId: findingId(finding), plan };
+    });
+    context.evidenceRepairPlans = evidenceRepairPlans;
+    context.data["evidenceRepairPlans"] = evidenceRepairPlans;
+    context.data["evidenceRepairPlanMarkdown"] = evidenceRepairPlans
+      .map((entry) => renderEvidenceRepairPlanMarkdown(entry.plan))
+      .join("\n\n");
     const redactionMap = parseRedactionMap(context.data["redactionMap"]);
     const patches: GeneratedPatch[] = [];
     for (const slice of slices) {
