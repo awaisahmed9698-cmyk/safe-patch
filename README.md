@@ -37,6 +37,12 @@ jobs:
           fail-on: high
 ```
 
+## Verified Live Verification Report (v0.2.2)
+
+Verified 2026-12-28 against SAFE-PATCH commit `675fb6166089fa050e15f916a64d78a3ca5b49ed`: all 18 module folders and test files were present, no direct cross-module imports were found, and `npm run build` plus `npm test` passed 100/100 tests. Live `--demo` output detected MCP-001, MCP-002, and MCP-003/SSRF findings, generated the safe patch diff, and reported a 92/100 safety score. SARIF export was valid JSON with `$schema`, `version: "2.1.0"`, and `runs`; `--fail-on high` exited 1.
+
+The shallow-cloned public MCP servers repository (commit `aeb33c4a7f9761f1428760579209344cbb7cb997`) was module-scanned read-only: 7 workspaces were discovered and MCP module rules emitted 2,299 findings across MCP-001, MCP-003, MCP-004, and MCP-005 (MCP-002 schema drift is covered by the demo and unit suite, but this repository snapshot emitted no MCP-002 finding). AST slicing and taint graph proof checks completed; Docker Desktop was running and `--network none --read-only --rm` syntax/jail verification passed. The public repository root had no supported conventional JavaScript entry point, so its standard CLI entry-point scan correctly returned “No supported JavaScript entry point found” without source mutation.
+
 ## v0.2.0 MCP security
 
 The v0.2.0 MCP Security Firewall provides:
