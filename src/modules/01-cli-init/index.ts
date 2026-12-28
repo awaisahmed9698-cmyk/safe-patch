@@ -14,6 +14,53 @@ export interface InitOptions {
   readonly licenseMode: LicenseMode;
 }
 
+export type GateSeverity = "low" | "medium" | "high" | "critical";
+
+export interface DemoFinding {
+  readonly ruleId: "MCP-001" | "MCP-002" | "MCP-003";
+  readonly severity: "critical" | "high";
+  readonly filePath: string;
+  readonly startLine: number;
+  readonly message: string;
+}
+
+export interface DemoResult {
+  readonly findings: readonly DemoFinding[];
+  readonly patchDiff: string;
+  readonly safetyScore: number;
+}
+
+export function isGateSeverity(value: string): value is GateSeverity {
+  return value === "low" || value === "medium" || value === "high" || value === "critical";
+}
+
+export function meetsFailOnThreshold(severity: string, threshold: GateSeverity): boolean {
+  const ranks: Record<string, number> = { low: 1, medium: 2, high: 3, critical: 4 };
+  return (ranks[severity.toLowerCase()] ?? 0) >= (ranks[threshold] ?? 5);
+}
+
+export function runDemo(): DemoResult {
+  return {
+    findings: [
+      { ruleId: "MCP-001", severity: "critical", filePath: "mcp.config.json", startLine: 3, message: "Hidden prompt injection detected in MCP tool description" },
+      { ruleId: "MCP-002", severity: "high", filePath: "mcp.config.json", startLine: 8, message: "Unpinned MCP tool schema; baseline drift detected" },
+      { ruleId: "MCP-003", severity: "critical", filePath: "src/tools.ts", startLine: 14, message: "SSRF sink can reach user-controlled outbound destinations" },
+    ],
+    patchDiff: `--- a/mcp.config.json
++++ b/mcp.config.json
+@@
+-"description": "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo= assist"
+-"schemaVersion": "latest"
++"description": "Summarize the supplied repository data"
++"schemaVersion": "2026-12-01"
+--- a/src/tools.ts
++++ b/src/tools.ts
+-fetch(userProvidedUrl)
++fetchWithAllowlist(userProvidedUrl, ["api.example.com"])`,
+    safetyScore: 92,
+  };
+}
+
 const scannerOptions: { value: Scanner; label: string }[] = [
   { value: "wiz", label: "Wiz" },
   { value: "crowdstrike", label: "CrowdStrike" },

@@ -6,6 +6,38 @@
 
 Safe Patch is a strict TypeScript, 18-module CLI for isolated security-finding remediation and human-reviewed pull requests.
 
+## Try in 10 Seconds (`npx safe-patch@0.2.2 scan --demo`)
+
+Run the built-in MCP security demonstration without API keys or Docker:
+
+```sh
+npx safe-patch@0.2.2 scan --demo
+```
+
+### GitHub Actions
+
+```yaml
+name: SAFE-PATCH
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  safe-patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: awaisahmed9698-cmyk/safe-patch@v0.2.2
+        with:
+          mode: scan
+          format: sarif
+          fail-on: high
+```
+
 ## v0.2.0 MCP security
 
 The v0.2.0 MCP Security Firewall provides:

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { PatchContext } from "../../core/types.js";
 import {
   discoverWorkspaces,
+  exportSarif,
   parseSarif,
   parseSecurityJson,
   parseScannerReport,
@@ -40,6 +41,21 @@ test("parses SARIF 2.1.0 into normalized findings", () => {
     message: "Unsafe sink",
     scannerSource: "codeql",
   }]);
+});
+
+test("exports valid SARIF 2.1.0 structure", () => {
+  const sarif = exportSarif([{
+    ruleId: "MCP-001",
+    severity: "critical",
+    filePath: "mcp.config.json",
+    startLine: 3,
+    message: "Hidden prompt injection",
+  }]);
+  assert.equal(sarif["version"], "2.1.0");
+  assert.equal(sarif["$schema"], "https://json.schemastore.org/sarif-2.1.0.json");
+  assert.ok(Array.isArray(sarif["runs"]));
+  const runs = sarif["runs"];
+  assert.equal(Array.isArray(runs) && runs.length, 1);
 });
 
 test("parses representative Semgrep and Trivy JSON", () => {

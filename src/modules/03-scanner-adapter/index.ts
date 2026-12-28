@@ -194,6 +194,52 @@ export function parseScannerReport(report: JsonRecord, source: ScannerSource): V
   return parseSecurityJson(report, source);
 }
 
+export interface ExportFinding {
+  readonly ruleId: string;
+  readonly severity: string;
+  readonly filePath: string;
+  readonly startLine: number;
+  readonly endLine?: number;
+  readonly message: string;
+}
+
+export function exportSarif(findings: readonly ExportFinding[], toolName = "SAFE-PATCH"): JsonRecord {
+  const sarifLevel = (severity: string): "error" | "warning" | "note" => {
+    const normalized = severity.toLowerCase();
+    return normalized === "critical" || normalized === "high" ? "error" : normalized === "medium" ? "warning" : "note";
+  };
+  const ruleIds = [...new Set(findings.map((finding) => finding.ruleId))];
+  return {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [{
+      tool: {
+        driver: {
+          name: toolName,
+          informationUri: "https://github.com/awaisahmed9698-cmyk/safe-patch",
+          rules: ruleIds.map((ruleId) => ({
+            id: ruleId,
+            name: ruleId,
+            shortDescription: { text: ruleId },
+          })),
+        },
+      },
+      results: findings.map((finding) => ({
+        ruleId: finding.ruleId,
+        level: sarifLevel(finding.severity),
+        message: { text: finding.message },
+        locations: [{
+          physicalLocation: {
+            artifactLocation: { uri: finding.filePath || "unknown" },
+            region: { startLine: finding.startLine > 0 ? finding.startLine : 1 },
+          },
+        }],
+        properties: { "security-severity": finding.severity },
+      })),
+    }],
+  };
+}
+
 export const scannerAdapterPlugin: SafePatchPlugin = {
   id: "03-scanner-adapter",
   name: "03-scanner-adapter",

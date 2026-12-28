@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
@@ -32,4 +34,22 @@ test("unknown commands exit unsuccessfully and print usage", () => {
   const result = runCli("unknown");
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Unknown command or option/);
+});
+
+test("--demo mode runs without a repository", () => {
+  const result = runCli("scan", "--demo");
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /MCP-001/);
+  assert.match(result.stdout, /MCP-002/);
+  assert.match(result.stdout, /MCP-003/);
+  assert.match(result.stdout, /Safety score/);
+});
+
+test("--fail-on gates scan exit status", () => {
+  const root = mkdtempSync(join(tmpdir(), "safe-patch-gate-"));
+  writeFileSync(join(root, "app.js"), 'const secret = "hardcoded-value";\n');
+  const gated = runCli("scan", root, "--format", "json", "--fail-on", "medium");
+  assert.equal(gated.status, 1);
+  const notGated = runCli("scan", root, "--format", "json", "--fail-on", "critical");
+  assert.equal(notGated.status, 0);
 });

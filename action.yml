@@ -15,6 +15,18 @@ inputs:
     description: "SAFE-PATCH command to run (run or scan)"
     required: false
     default: "run"
+  demo:
+    description: "Run the built-in SAFE-PATCH demonstration"
+    required: false
+    default: "false"
+  format:
+    description: "Scan output format (human, json, or sarif)"
+    required: false
+    default: "human"
+  fail-on:
+    description: "Exit with code 1 at or above this severity (low, medium, high, or critical)"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -38,8 +50,15 @@ runs:
       env:
         SAFE_PATCH_API_KEY: ${{ inputs.api-key }}
       run: |
-        if [ "${{ inputs.mode }}" = "scan" ]; then
-          node dist/cli.js scan "$GITHUB_WORKSPACE"
+        args=()
+        if [ -n "${{ inputs.fail-on }}" ]; then
+          args+=(--fail-on "${{ inputs.fail-on }}")
+        fi
+        args+=(--format "${{ inputs.format }}")
+        if [ "${{ inputs.demo }}" = "true" ]; then
+          node dist/cli.js --demo "${args[@]}"
+        elif [ "${{ inputs.mode }}" = "scan" ]; then
+          node dist/cli.js scan "$GITHUB_WORKSPACE" "${args[@]}"
         elif [ "${{ inputs.mode }}" = "run" ]; then
           node dist/cli.js run
         else
