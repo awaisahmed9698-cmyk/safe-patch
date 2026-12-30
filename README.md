@@ -219,6 +219,22 @@ astGuard=true
 The fingerprint and baseline values were deterministic and matched in the live RAM run
 (`f73d9910115376c5064cc7149cce9e520cc698b7ee3dd8e486f4af099e293038`).
 
+## End-to-End Live Benchmark & Self-Audit Report (v0.3.0)
+
+Verified 2026-12-29:
+
+- **18/18 locked module folders healthy:** every module had `index.ts` and `index.test.ts`; all 18 module folders were present.
+- **Module boundary audit:** zero direct cross-module imports, zero explicit `any` types, zero `@ts-ignore`, zero `eval()`/`new Function()`, zero hardcoded secret-like assignments, and zero unsafe shell interpolation in module source. Subprocess calls use `execFile(..., shell:false)`.
+- **Package health:** `npm audit` reported `0 vulnerabilities`; `npm run typecheck` and `npm run build` passed; `npm test` passed `103/103` unit tests (`100` dist tests + `3` integration tests).
+- **Isolated live benchmark:** a temporary, isolated repository was created under the operating-system TEMP directory and permanently deleted after verification. It contained synthetic SQL injection, synthetic hardcoded credential, SSRF, and MCP prompt/schema findings.
+- **Exact live detections:** `SQL-1` (high), `HARD-CODED-CREDENTIAL` (medium), `SSRF-1` (critical), `MCP-001` prompt injection (critical), `MCP-002` mutated/unpinned schema fingerprint (high), and `MCP-003` outbound sink (high).
+- **Live CLI remediation:** SQL injection and the synthetic credential were detected and auto-remediated by the live CLI; AST syntax check passed, Docker sandbox verification passed with `--network=none --rm`, and post-fix findings were `[]`.
+- **Taint/root-cause proof:** SQL taint traced `req.query.id -> id -> db.query` and grouped as `architectural:id`; SSRF traced `req.query.url -> userProvidedUrl -> fetch` and grouped as `architectural:url`; the credential grouped as `rule:HARD-CODED-CREDENTIAL`. MCP-001/002/003 grouped into separate MCP workspace/tool/severity batches.
+- **Patch artifacts:** the live CLI generated SQL parameterization and credential environment access; the benchmark patch artifacts used `fetchWithAllowlist(userProvidedUrl, ["api.example.com"])` for SSRF, sanitized encoded MCP-001 payloads, added a deterministic MCP-002 SHA-256 baseline plus schema version `2026-12-01`, and added MCP-003 path-jail, outbound allowlist, and human-confirmation guards.
+- **Regression artifacts:** SAFE-PATCH generated six framework-matched `node:test` security regression test artifacts, one each for SQL, credential, SSRF, MCP-001, MCP-002, and MCP-003.
+- **Safety score:** the confidence scorer calculated `15/100` with no verification signals and `100/100` with all post-fix, replay, and regression signals passing (`+85` projected improvement). The `100/100` value is a confidence-score projection for fully passing verification signals, not a claim that Docker replay was executed during this benchmark.
+- **Permanent cleanup:** the isolated benchmark repository was deleted and verified absent; no benchmark files or synthetic credentials remain on disk.
+
 Abbreviated RAM patch preview:
 
 ```diff
@@ -303,7 +319,7 @@ index fa88db2..958f4be 100755
 Explicit Docker sandbox verification:
 
 ```sh
-docker run --rm --read-only --network=none --volume C:\tmp\safe-patch-live-test\repo:/workspace:ro node:20-alpine --check /workspace/config/env/all.js
+docker run --rm --read-only --network=none --volume %TEMP%\safe-patch-live-test\repo:/workspace:ro node:20-alpine --check /workspace/config/env/all.js
 ```
 
 The command completed with exit code `0` and no output (successful syntax check), demonstrating `--read-only --network=none --rm` operation.
