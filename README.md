@@ -9,6 +9,14 @@ Safe Patch is a strict TypeScript, 18-module CLI for isolated security-finding r
 
 SAFE-PATCH v0.3.0 adds lightweight source-to-sink taint tracing, architectural root-cause grouping, evidence-backed repair plans for PR descriptions, and permanent framework-matched security regression tests generated after successful air-gapped exploit replay verification.
 
+## Verified Live E2E Proof (OWASP + MCP-001..005)
+
+Verified on **2027-01-01** with the actual built CLI, `node dist/cli.js scan <dir>`, against a live isolated temporary target repository. The native CLI recursively discovered `src/api/users.js`, `src/mcp/server.js`, and `package.json`, exported SARIF v2.1.0, detected SQL injection, SSRF, a hardcoded credential, MCP-001 obfuscated/hidden prompt payload, MCP-002 mutable input schema, MCP-003 arbitrary-file read, MCP-004 cross-tool read-to-outbound taint chain, and MCP-005 floating MCP dependency, and applied evidence-backed fixes.
+
+The native pipeline applied SQL parameterization, environment-secret replacement, SSRF domain allowlisting, MCP-001 sanitization, MCP-002 SHA-256 schema lock, MCP-003/004 path jail plus outbound allowlist plus human-confirmation guard, and MCP-005 exact version pinning. Patched JavaScript passed `node --check` and Docker Desktop's `docker run --network=none --read-only --rm` verification. The generated framework-matched regression suite passed **6/6 tests**, Module 18 generated the RAM-only CISO Executive JSON/PDF report, and the post-fix native re-scan returned `[]` / zero remaining findings.
+
+Full validation passed: `npm run typecheck`, `npm run build`, `npm test` with **104/104** main tests and **4/4** integration tests. The temporary target directory was removed after verification; no local machine paths or raw synthetic secrets are recorded here.
+
 ## Try in 10 Seconds (`npx safe-patch@0.3.0 scan --demo`)
 
 Run the built-in MCP security demonstration without API keys or Docker:

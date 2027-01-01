@@ -25,6 +25,12 @@ test("MCP-002 baselines are deterministic and MCP-005 pins floating versions", (
   assert.match(pinMcpVersions("pkg@latest * ^1.2.3 ~2.0.0 https://cdn.test/pkg.tgz"), /1\.0\.0|integrity|sha256/);
 });
 
+test("MCP-005 pins exact wildcard dependency cleanly", () => {
+  const pinned = pinMcpVersions('{"dependencies":{"@modelcontextprotocol/sdk":"*"}}');
+  assert.match(pinned, /"@modelcontextprotocol\/sdk"\s*:\s*"1\.0\.0"/);
+  assert.doesNotMatch(pinned, /"@modelcontextprotocol\/sdk":"\*"/);
+});
+
 test("MCP-003/004 hardening adds jail, allowlist, and human confirmation; CommonJS remains CommonJS", () => {
   const source = "const fs = require('fs'); module.exports = { fs };";
   const hardened = applyMcpHardening(source, ["MCP-003", "MCP-004"]);

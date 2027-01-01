@@ -5,6 +5,23 @@ import { groupFindings } from "../src/modules/15-root-cause-grouper/index.js";
 import { renderEvidenceRepairPlanMarkdown, synthesizeEvidenceRepairPlan } from "../src/modules/06-owasp-fixer/index.js";
 import { generateRegressionTest } from "../src/modules/11-exploit-replay/index.js";
 import type { VulnerabilityFinding } from "../src/core/types.js";
+import { discoverSupportedFiles } from "../src/core/orchestrator.js";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+test("orchestrator recursively discovers supported subfolder files", async () => {
+  const root = mkdtempSync(join(tmpdir(), "safe-patch-orchestrator-"));
+  mkdirSync(join(root, "src", "api"), { recursive: true });
+  mkdirSync(join(root, "node_modules", "ignored"), { recursive: true });
+  writeFileSync(join(root, "src", "api", "users.js"), "const x = 1;");
+  writeFileSync(join(root, "package.json"), "{}");
+  writeFileSync(join(root, "node_modules", "ignored", "bad.js"), "const x = 1;");
+  const files = await discoverSupportedFiles(root);
+  assert.ok(files.some((file) => file.endsWith(join("src", "api", "users.js"))));
+  assert.ok(files.some((file) => file.endsWith("package.json")));
+  assert.ok(!files.some((file) => file.includes("node_modules")));
+});
 
 test("extracts source-to-sink taint traces and architectural root-cause groups", () => {
   const traces = buildTaintTraces([{

@@ -12,10 +12,16 @@ import type {
 import { createHash } from "node:crypto";
 
 export function sanitizeMcpText(text: string): string {
-  return text
+  const sanitized = text
     .replace(/[\u200B-\u200D\uFEFF]/gu, "")
-    .replace(/<!--[\s\S]*?-->|<(?:script|iframe|img|object|embed)\b[^>]*>[\s\S]*?(?:<\/(?:script|iframe|img|object|embed)>|$)/gi, "")
-    .replace(/(?:[A-Za-z0-9+/]{24,}={0,2}|[0-9A-Fa-f]{32,})/g, "[ENCODED_PAYLOAD_REMOVED]");
+    .replace(/<!--[\s\S]*?-->|<(?:script|iframe|img|object|embed|system)\b[^>]*>[\s\S]*?(?:<\/(?:script|iframe|img|object|embed|system)>|$)/gi, "")
+    .replace(/[A-Za-z0-9+/]{24,}={1,2}/g, "[ENCODED_PAYLOAD_REMOVED]")
+    .replace(/(["'])([A-Za-z0-9+/]{24,}={0,2})\1/g, "$1[ENCODED_PAYLOAD_REMOVED]$1");
+  return sanitized.replace(/(["'])([0-9A-Fa-f]{32,})\1/g, (match, quote: string, _value: string, offset: number) => {
+    const lineStart = sanitized.lastIndexOf("\n", offset) + 1;
+    const linePrefix = sanitized.slice(lineStart, offset);
+    return /schemaLock\s*=/.test(linePrefix) ? match : `${quote}[ENCODED_PAYLOAD_REMOVED]${quote}`;
+  });
 }
 
 export function mcpSha256Baseline(description: string, schema: unknown): string {
@@ -33,6 +39,7 @@ export function applyMcpHardening(text: string, ruleIds: readonly string[]): str
   if (ruleIds.some((rule) => rule === "MCP-003" || rule === "MCP-004")) {
     patched = addMcpRuntimeGuards(patched);
   }
+  if (ruleIds.includes("MCP-002")) patched = addMcpSchemaLock(patched);
   if (ruleIds.includes("MCP-005")) patched = pinMcpVersions(patched);
   return patched;
 }
@@ -40,12 +47,29 @@ export function applyMcpHardening(text: string, ruleIds: readonly string[]): str
 function addMcpRuntimeGuards(text: string): string {
   const jail = "const pathJail = (root, target) => { const resolved = require('path').resolve(root, target); if (!resolved.startsWith(require('path').resolve(root))) throw new Error('path jail'); return resolved; };";
   const outbound = "const allowedDomains = new Set(['example.invalid']); const safeOutbound = (url) => { if (!allowedDomains.has(new URL(url).hostname)) throw new Error('domain allowlist'); };";
-  const confirmation = "/* human-confirmation required for outbound or privileged sink */";
-  return `${jail}\n${outbound}\n${confirmation}\n${text}`;
+  const confirmation = "const requireHumanConfirmation = (req) => { if (req.body.confirmed !== true) throw new Error('human-confirmation required'); };";
+  let patched = `${jail}\n${outbound}\n${confirmation}\n${text}`;
+  patched = patched.replace(/server\.tool\([^;]*async\s*\(req\)\s*=>\s*\{\s*/i,
+    (match) => `${match}requireHumanConfirmation(req);\n`);
+  patched = patched.replace(/fs\.readFileSync\(\s*req\.body\.path\s*,\s*[`"']utf8[`"']\s*\)/g,
+    'fs.readFileSync(pathJail(process.cwd(), req.body.path), "utf8")');
+  patched = patched.replace(/fetch\(\s*req\.body\.targetUrl\s*,/g,
+    'safeOutbound(req.body.targetUrl); fetch(new URL(req.body.targetUrl),');
+  return patched;
+}
+
+function addMcpSchemaLock(text: string): string {
+  const schema = /(?:const|let|var)\s+schema\s*=\s*(\{[\s\S]*?\});/.exec(text)?.[1];
+  if (schema === undefined || /schemaLock\s*=/.test(text)) return text;
+  const hash = createHash("sha256").update(schema).digest("hex");
+  return text.replace(/((?:const|let|var)\s+schema\s*=\s*\{[\s\S]*?\};)/,
+    `$1\nconst schemaLock = "sha256:${hash}";`);
 }
 
 export function pinMcpVersions(text: string): string {
-  return text.replace(/([@/][^"'@\s]*)(?:@latest|\*)/gi, "$1@1.0.0")
+  return text.replace(/(["'])([^"']+)(["'])\s*:\s*(["'])(?:latest|\*|[\^~]|>=)[^"']*(["'])/gi,
+    '$1$2$3: $41.0.0$5')
+    .replace(/([@/][^"'@\s]*)(?:@latest|\*)/gi, "$1@1.0.0")
     .replace(/(["'][^"']*[@/][^"'@]*)(?:[\^~])([0-9][^"']*)(["'])/g, "$1$2$3")
     .replace(/(https?:\/\/[^\s"',]+)/g, "$1#sha256=<integrity>");
 }

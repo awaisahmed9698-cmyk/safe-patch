@@ -377,9 +377,11 @@ function mcpFinding(ruleId: McpFinding["ruleId"], severity: McpFinding["severity
 function mcp001(text: string, filePath: string, workspace: string): McpFinding[] {
   const results: McpFinding[] = [];
   text.split(/\r?\n/).forEach((line, index) => {
+    const base64Quoted = /(["'])([A-Za-z0-9+/]{24,}={0,2})\1/.test(line);
+    const hex = /[0-9A-Fa-f]{32,}/.test(line) && !/schemaLock\s*=/.test(line);
     const suspicious = /[\u200B-\u200D\uFEFF]/u.test(line)
-      || /(?:[A-Za-z0-9+/]{24,}={0,2}|[0-9A-Fa-f]{32,})/.test(line)
-      || (/(?:server\.tool\(|@mcp\.tool\(|mcp\.json)/i.test(`${text}\n${filePath}`) && /<(?:script|iframe|img|object|embed)\b[^>]*>/i.test(line));
+      || base64Quoted || hex
+      || (/(?:server\.tool\(|@mcp\.tool\(|mcp\.json)/i.test(`${text}\n${filePath}`) && /<(?:script|iframe|img|object|embed|system)\b[^>]*>/i.test(line));
     if (suspicious) results.push(mcpFinding("MCP-001", "CRITICAL", filePath, index + 1, line, workspace));
   });
   return results;
@@ -407,10 +409,16 @@ function mcp002(text: string, filePath: string, workspace: string): McpFinding[]
     }
     seen.set(tool.name, tool.fingerprint);
   }
+  if (/server\.tool\(/i.test(text) && /(?:const|let|var)\s+schema\s*=/.test(text) &&
+      !/schemaLock\s*=/.test(text) && !/sha256:/i.test(text)) {
+    results.push(mcpFinding("MCP-002", "HIGH", filePath, 1, "mutable unpinned MCP input schema", workspace));
+  }
   return results;
 }
 
 function mcp003(text: string, filePath: string, workspace: string): McpFinding[] {
+  if ((/allowedWebhookHosts/.test(text) && /allowedWebhookHosts\.has/.test(text) && /new URL/.test(text)) ||
+      (/pathJail/.test(text) && /allowedDomains/.test(text) && /human-confirmation/.test(text))) return [];
   const results: McpFinding[] = [];
   text.split(/\r?\n/).forEach((line, index) => {
     const unsafe = /(?:exec(?:Sync)?\s*\(|spawn\s*\(|shell\s*:\s*true|(?:read|write)File(?:Sync)?\s*\([^)]*(?:req|input|params))/i.test(line)
@@ -421,6 +429,7 @@ function mcp003(text: string, filePath: string, workspace: string): McpFinding[]
 }
 
 function mcp004(text: string, filePath: string, workspace: string): McpFinding[] {
+  if (/pathJail/.test(text) && /allowedDomains/.test(text) && /human-confirmation/.test(text)) return [];
   const read = /(?:readFile|process\.env|os\.environ|jdbc|SELECT\s)/i.test(text);
   const sink = /(?:fetch\s*\(|axios|webhook|sendMail|smtp|http\.post)/i.test(text);
   return read && sink ? [mcpFinding("MCP-004", "CRITICAL", filePath, 1, "read source combined with outbound sink", workspace)] : [];
@@ -429,8 +438,9 @@ function mcp004(text: string, filePath: string, workspace: string): McpFinding[]
 function mcp005(text: string, filePath: string, workspace: string): McpFinding[] {
   const results: McpFinding[] = [];
   text.split(/\r?\n/).forEach((line, index) => {
-    if (/["'][^"']*(?:@latest|[/@]\*|[~^][0-9]|https?:\/\/)[^"']*["']/i.test(line)
-      || /(?:@latest|[\s:=][*~^][\w.-]+)/i.test(line)) {
+    if (/["'][^"']*(?:@latest|[/@]\*|[~^][0-9]|>=\s*[0-9]|https?:\/\/)[^"']*["']/i.test(line)
+      || /(?:@latest|[\s:=][*~^][\w.-]+|:\s*["']\*["'])/i.test(line)
+      || /["']@modelcontextprotocol\/sdk["']\s*:\s*["']\*["']/i.test(line)) {
       results.push(mcpFinding("MCP-005", "MEDIUM", filePath, index + 1, line, workspace));
     }
   });

@@ -122,6 +122,16 @@ test("detects Base64, Unicode, and hidden-tag MCP payloads", () => {
   assert.ok(findings.some((finding) => finding.filePath.endsWith("mcp.json")));
 });
 
+test("detects exact MCP dependency wildcard and mutable schema", () => {
+  const root = mkdtempSync(join(tmpdir(), "safe-patch-mcp-wildcard-"));
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "package.json"), '{"dependencies":{"@modelcontextprotocol/sdk":"*"}}');
+  writeFileSync(join(root, "src/tool.ts"), "server.tool('demo', schema, async () => {});\nconst schema = { type: 'object', properties: {} };");
+  const findings = scanMcpRepository(root);
+  assert.ok(findings.some((finding) => finding.ruleId === "MCP-005"));
+  assert.ok(findings.some((finding) => finding.ruleId === "MCP-002"));
+});
+
 test("ranks and caps Critical/High findings to 25", () => {
   const findings = Array.from({ length: 40 }, (_unused, index) => ({
     ruleId: "MCP-001" as const,

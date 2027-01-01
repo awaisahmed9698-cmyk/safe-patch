@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
 import { initPlugin } from "../modules/01-cli-init/index.js";
 import { authLicensePlugin } from "../modules/02-auth-license/index.js";
 import { scannerAdapterPlugin } from "../modules/03-scanner-adapter/index.js";
@@ -67,7 +69,23 @@ export function allModulesRegisteredInOrder(): boolean {
   for (let index = 0; index < MODULE_IDS_IN_ORDER.length; index += 1) {
     if (ids[index] !== MODULE_IDS_IN_ORDER[index]) return false;
   }
+
   return true;
+}
+
+export async function discoverSupportedFiles(root: string): Promise<string[]> {
+  const supported: string[] = [];
+  async function walk(dir: string): Promise<void> {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.name === ".git" || entry.name === "node_modules") continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) await walk(full);
+      else if (/^package\.json$|^mcp\.json$|\.(?:js|ts|cjs|mjs)$/i.test(entry.name)) supported.push(full);
+    }
+  }
+  await walk(root);
+  return supported;
 }
 
 export async function executeIsolated(
