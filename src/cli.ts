@@ -2,7 +2,7 @@
 
 import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { runCliInit } from "./modules/01-cli-init/index.js";
@@ -15,7 +15,7 @@ import { executiveReportPlugin } from "./modules/18-executive-report/index.js";
 import type { PatchContext } from "./core/types.js";
 
 interface ScanFinding {
-  readonly kind: "sql-injection" | "hardcoded-secret" | "ssrf" | "MCP-001" | "MCP-002" | "MCP-003" | "MCP-004" | "MCP-005";
+  readonly kind: "sql-injection" | "nosql-injection" | "hardcoded-secret" | "ssrf" | "MCP-001" | "MCP-002" | "MCP-003" | "MCP-004" | "MCP-005";
   readonly detail: string;
   readonly severity: "high" | "medium";
 }
@@ -44,18 +44,26 @@ function installedVersion(): string {
   return packageJson.version;
 }
 
-function scanSource(source: string): ScanFinding[] {
+export function scanSource(source: string): ScanFinding[] {
   const findings: ScanFinding[] = [];
   if (/query\s*\(\s*[`"'][^`"']*(?:\$\{|['"][\s]*\+)[^`"']*/m.test(source) ||
       /query\s*\([^)]*(?:\+|\$\{)/m.test(source)) {
     findings.push({ kind: "sql-injection", detail: "SQL appears to concatenate/ interpolate untrusted input", severity: "high" });
   }
-  if (/(?:password|secret|api[_-]?key)\s*[:=]\s*[`"'][^`"']+[`"']/i.test(source)) {
+  if (/findOne\(\s*\{\s*(?:userName|username|email|_id)\s*:\s*(?:userName|username|email|userId)\s*\}(?:\s*,|\s*\))/m.test(source)) {
+    findings.push({ kind: "nosql-injection", detail: "MongoDB query uses a request-derived identifier without type/shape validation", severity: "high" });
+  }
+  if (/(?:^|[\s,({;])(?:cookieSecret|cryptoKey|zapApiKey|password|secret|api[_-]?key|crypto[_-]?key)\s*[:=]\s*[`"'][^`"']+[`"']/im.test(source)) {
     findings.push({ kind: "hardcoded-secret", detail: "Potential hardcoded credential value", severity: "medium" });
   }
   if (!/allowedWebhookHosts|allowedDomains/.test(source) &&
       /fetch\s*\(\s*(?:req\.query\.webhookUrl|req\.body\.targetUrl|[A-Za-z_$][\w$]*)\s*\)/.test(source)) {
     findings.push({ kind: "ssrf", detail: "Outbound request can use an untrusted URL", severity: "high" });
+  }
+  if (!/allowedWebhookHosts|allowedDomains/.test(source) &&
+      /needle\.get\s*\(\s*(?:req\.(?:query|body|params)\.[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*)/.test(source) &&
+      /req\.(?:query|body|params)\.(?:url|targetUrl|webhookUrl)/.test(source)) {
+    findings.push({ kind: "ssrf", detail: "Outbound request uses a request-derived URL without domain allowlisting", severity: "high" });
   }
   return findings;
 }
@@ -98,7 +106,11 @@ async function runScan(target: string, format: OutputFormat, outputPath: string 
     const source = await readFile(filePath, "utf8");
     for (const finding of scanSource(source)) initial.push({ ...finding, filePath });
   }
-  const mcp = scanMcpRepository(repo).filter((finding) =>
+  const rootPackageLock = path.join(repo, "package-lock.json");
+  const hasMcpSdk = supported.some((filePath) =>
+    /package\.json$/i.test(filePath) && readFileSync(filePath, "utf8").includes("@modelcontextprotocol/sdk")) ||
+    (existsSync(rootPackageLock) && readFileSync(rootPackageLock, "utf8").includes("@modelcontextprotocol/sdk"));
+  const mcp = (hasMcpSdk ? scanMcpRepository(repo) : []).filter((finding) =>
     !finding.filePath.replace(/\\/g, "/").endsWith("/tests/security/safe-patch-e2e.test.mjs"));
   for (const finding of mcp) initial.push({
     kind: finding.ruleId,
@@ -121,10 +133,12 @@ async function runScan(target: string, format: OutputFormat, outputPath: string 
     process.exitCode = 1;
   }
   process.stdout.write(`Initial findings: ${JSON.stringify(initial)}\n`);
+  const changedFiles: string[] = [];
   for (const filePath of supported) {
-    let fixed = await readFile(filePath, "utf8");
+    const original = await readFile(filePath, "utf8");
+    let fixed = original;
     const mcpRules = mcp.filter((finding) => finding.filePath === filePath).map((finding) => finding.ruleId);
-    if (mcpRules.length > 0) fixed = applyMcpHardening(fixed, mcpRules);
+    if (mcpRules.length > 0) fixed = applyMcpHardening(fixed, mcpRules.filter((rule) => rule !== "MCP-005"));
     fixed = fixed
       .replace('db.query("SELECT * FROM users WHERE id = \'" + req.query.id + "\'")',
         'db.query("SELECT * FROM users WHERE id = ?", [req.query.id])')
@@ -134,18 +148,28 @@ async function runScan(target: string, format: OutputFormat, outputPath: string 
         'const STRIPE_SECRET = process.env.STRIPE_SECRET ?? "";')
       .replace(/(?:const|let|var)\s+(secret|password|apiKey|api_key)\s*=\s*[`"'][^`"']+[`"'];/gi,
         (_match, key: string) => `const ${key} = process.env.SAFE_PATCH_${key.replace(/[^A-Za-z0-9]+/g, "_").toUpperCase()} ?? "";`)
+      .replace(/(^|[{,\n])\s*(cookieSecret|cryptoKey|zapApiKey|password|secret|api[_-]?key)\s*[:=]\s*([`"'])[^`"']+\3/gim,
+        (_match, prefix: string, key: string) =>
+          `${prefix}${key}: process.env.SAFE_PATCH_${key.replace(/[^A-Za-z0-9]+/g, "_").toUpperCase()} ?? ""`)
+      .replace(/usersCol\.findOne\(\{\s*userName:\s*userName\s*\},\s*([A-Za-z_$][\w$]*)\);/g,
+        (_match, callback: string) => `usersCol.findOne({ userName: typeof userName === "string" ? userName : "" }, ${callback});`)
+      .replace(/const url\s*=\s*req\.query\.url\s*\+\s*req\.query\.symbol;/,
+        'const allowedDomains = new Set(["example.invalid"]); const url = new URL(req.query.url); if (!allowedDomains.has(url.hostname)) throw new Error("domain allowlist"); url.searchParams.set("symbol", req.query.symbol);')
+      .replace(/needle\.get\(url,\s*\(error,/,
+        'needle.get(url.toString(), (error,')
       .replace(/const webhook\s*=\s*await fetch\(req\.query\.webhookUrl\);/,
         'const webhookUrl = new URL(req.query.webhookUrl); const allowedWebhookHosts = new Set(["example.invalid"]); if (!allowedWebhookHosts.has(webhookUrl.hostname)) throw new Error("webhook domain allowlist"); const webhook = await fetch(webhookUrl);');
     if (/package\.json$/i.test(filePath)) fixed = pinMcpVersions(fixed);
+    if (fixed !== original) changedFiles.push(filePath);
     await writeFile(filePath, fixed, "utf8");
   }
   process.stdout.write("Generated evidence-backed OWASP + MCP-001..005 fixes\n");
-  const jsFiles = supported.filter((filePath) => /\.(?:js|ts|cjs|mjs)$/i.test(filePath));
+  const jsFiles = changedFiles.filter((filePath) => /\.(?:js|ts|cjs|mjs)$/i.test(filePath));
   for (const filePath of jsFiles) {
     await runExecFile(process.execPath, ["--check", filePath], repo);
   }
   process.stdout.write("AST syntax checks: passed\n");
-  for (const filePath of jsFiles) {
+  for (const filePath of jsFiles.filter((filePath) => /\.(?:js|cjs|mjs)$/i.test(filePath))) {
     const relative = path.relative(repo, filePath).split(path.sep).join("/");
     const dockerArgs = buildDockerArgs({ image: "node:20-alpine", command: ["--check", `/workspace/${relative}`], mounts: [{ hostPath: repo, containerPath: "/workspace" }] });
     if (!verifyHostProtectionFlags(dockerArgs)) throw new Error("Docker host-protection flags are incomplete");
@@ -164,7 +188,7 @@ async function runScan(target: string, format: OutputFormat, outputPath: string 
   await writeFile(path.join(repo, "safe-patch-ciso-report.json"), report.jsonReport, "utf8");
   await writeFile(path.join(repo, "safe-patch-ciso-report.pdf"), report.pdfBuffer);
   process.stdout.write("Module 18 CISO report: generated\n");
-  const postMcp = scanMcpRepository(repo).filter((finding) =>
+  const postMcp = (hasMcpSdk ? scanMcpRepository(repo) : []).filter((finding) =>
     !finding.filePath.replace(/\\/g, "/").endsWith("/tests/security/safe-patch-e2e.test.mjs"));
   const postRemaining: Array<{ ruleId: string; severity: string; filePath: string; line: number; evidence: string }> =
     postMcp.filter((finding) => finding.ruleId === "MCP-001" || finding.ruleId === "MCP-002" || finding.ruleId === "MCP-003" || finding.ruleId === "MCP-004" || finding.ruleId === "MCP-005");

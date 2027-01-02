@@ -78,3 +78,16 @@ test("native CLI executes MCP-001..005 remediation pipeline", () => {
   assert.match(result.stdout, /MCP-005/);
   assert.match(result.stdout, /Post-fix findings: \[\]/);
 });
+
+test("native CLI detects and remediates NodeGoat-style NoSQL and SSRF taint", () => {
+  const root = mkdtempSync(join(tmpdir(), "safe-patch-cli-owasp-"));
+  mkdirSync(join(root, "app", "data"), { recursive: true });
+  mkdirSync(join(root, "app", "routes"), { recursive: true });
+  writeFileSync(join(root, "app", "data", "user-dao.js"), 'usersCol.findOne({ userName: userName }, validateUserDoc);');
+  writeFileSync(join(root, "app", "routes", "research.js"), 'const url = req.query.url + req.query.symbol; needle.get(url, (error) => {});');
+  const result = runCli("scan", root, "--format", "json");
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /nosql-injection/);
+  assert.match(result.stdout, /"kind":"ssrf"/);
+  assert.match(result.stdout, /Post-fix findings: \[\]/);
+});

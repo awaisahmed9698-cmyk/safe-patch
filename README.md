@@ -17,6 +17,22 @@ The native pipeline applied SQL parameterization, environment-secret replacement
 
 Full validation passed: `npm run typecheck`, `npm run build`, `npm test` with **104/104** main tests and **4/4** integration tests. The temporary target directory was removed after verification; no local machine paths or raw synthetic secrets are recorded here.
 
+## Verified Real-World GitHub Clone E2E Proof (2027-01-02)
+
+This proof used the actual built `v0.3.1` CLI, `node dist/cli.js scan <isolated-copy>`, against shallow clones in an isolated OS temp directory. No upstream repository was modified or pushed.
+
+- **OWASP/NodeGoat** commit `c5cb68a7084e4ae7dcc60e6a98768720a81841e8` (`git clone --depth 1 --no-tags --single-branch https://github.com/OWASP/NodeGoat.git <isolated-copy>`).
+- **modelcontextprotocol/servers** commit `6e7752a2b0c46ad0359dd1b22251a88ba6893dd4` (`git clone --depth 1 --no-tags --single-branch https://github.com/modelcontextprotocol/servers.git <isolated-copy>`).
+- Pre-flight: `npm audit` found 0 vulnerabilities; `npm run typecheck`, `npm run build`, and `npm test` passed. The 18-module architecture audit found all modules `01` through `18`, zero direct cross-module imports, and zero `any` tokens.
+
+**NodeGoat live result:** the native CLI detected 1 NoSQL injection, 1 SSRF taint flow, and 3 hardcoded-secret findings across the exact configuration files; SQL injection was 0 on this commit. Remediation generated a MongoDB type/shape guard, SSRF domain allowlist plus URL parsing, and environment-secret replacements. `node --check` passed on patched files, Docker Desktop `docker run --network=none --read-only --rm` passed, the generated regression suite passed 6/6, Module 18 generated the RAM-only CISO JSON/PDF report, and the post-fix native re-scan returned `[]` / zero findings.
+
+**MCP servers live result:** the native CLI detected MCP-001 112, MCP-003 258, MCP-004 9, and MCP-005 806 findings; MCP-002 was 0 on this exact commit. The live MCP scanner also emitted 4 hardcoded-secret and 2 SSRF findings. A live 245-file TypeScript/JavaScript analysis built 1,743 source-to-sink taint graph edges; a representative schema fingerprint and SHA-256 baseline both resolved to `12094574fd13174977cb7b79bd8b9bef2707c7bfb2e2cdd3c6a775b9ccb1d8ce`. SARIF export validated as SARIF v2.1.0 with 1 run, 1,191 results, 6 rules, and MCP-001/MCP-003/MCP-004/MCP-005 rule IDs. Module 18 generated the RAM-only CISO JSON/PDF report.
+
+The MCP live CLI scan exited 1 because the post-fix re-scan retained 2,547 scanner findings (MCP-001 40, MCP-003 75, MCP-004 3, MCP-005 2,429); the current scanner's repository-wide generic patterns are not a clean zero-finding post-fix proof. MCP-002 was not live-detected on this commit, so its live absence is recorded rather than fabricated; the unit suite covers MCP-002 baseline/fingerprint behavior. An explicit isolated proof artifact passed Docker Desktop `docker run --network=none --read-only --rm --volume <isolated-copy>:/workspace:ro node:20-alpine --check /workspace/tests/security/safe-patch-e2e.test.mjs`.
+
+Final test counts: **105/105** main tests and **4/4** integration tests. Genuine CLI bugs found by the live proof were fixed: lockfile-only MCP SDK detection, Docker TypeScript handling, MCP false-positive filtering for non-MCP repositories, NodeGoat NoSQL/SSRF detection, and hardcoded-secret URL-string false-positive suppression.
+
 ## Try in 10 Seconds (`npx safe-patch@0.3.0 scan --demo`)
 
 Run the built-in MCP security demonstration without API keys or Docker:
